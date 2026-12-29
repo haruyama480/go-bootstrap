@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="${1:-build}" # build | verify
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../versions.env
+source "${ROOT_DIR}/versions.env"
+
+# --- Host contamination guard ---
+# Restrict PATH to base OS tools only and verify no host `go` binary is reachable.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+if command -v go >/dev/null 2>&1; then
+  echo "[ERROR] Host 'go' binary is still reachable in PATH: $(command -v go)" >&2
+  exit 1
+fi
+
+export GOTOOLCHAIN=local
+export GOPROXY=off
+export GOSUMDB=off
+export CGO_ENABLED=0
+export TZ=UTC
+export LC_ALL=C
+
+SRC_TARBALL="${ROOT_DIR}/cache/src/${GO128_TARBALL}"
+BOOTSTRAP_TARBALL="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap.tar.gz"
+BOOTSTRAP_DIR="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap"
+WORK_DIR="${ROOT_DIR}/out/stage7-work"
+PASS1_DIR="${ROOT_DIR}/out/go${GO128_VERSION}-pass1"
+PASS2_DIR="${ROOT_DIR}/out/go${GO128_VERSION}-pass2"
+LOG_DIR="${ROOT_DIR}/out/logs"
+REPORT_FILE="${ROOT_DIR}/out/verify-report.txt"
+
+mkdir -p "${LOG_DIR}"
+
+sha256_file() {
+  shasum -a 256 "$1" | awk '{print $1}'
+}
+
+verify_src() {
+  if [[ ! -f "${SRC_TARBALL}" ]]; then
+    echo "[ERROR] Source tarball not found: ${SRC_TARBALL} (run 'make fetch' first)" >&2
+    exit 1
+  fi
+  local actual
+  actual="$(sha256_file "${SRC_TARBALL}")"
+  if [[ "${actual}" != "${GO128_SHA256}" ]]; then
+    echo "[ERROR] Source SHA256 mismatch for ${GO128_TARBALL}" >&2
+    echo "  expected: ${GO128_SHA256}" >&2
+    echo "  actual:   ${actual}" >&2
+    exit 1
+  fi
+}
+
+prepare_bootstrap() {
+  if [[ ! -f "${BOOTSTRAP_TARBALL}" ]]; then
+    echo "[ERROR] Bootstrap tarball not found: ${BOOTSTRAP_TARBALL} (run 'make bootstrap' first)" >&2
+    exit 1
+  fi
+  rm -rf "${BOOTSTRAP_DIR}"
+  mkdir -p "${BOOTSTRAP_DIR}"
+  tar -xzf "${BOOTSTRAP_TARBALL}" -C "${BOOTSTRAP_DIR}" --strip-components=1
+  echo "[INFO] Bootstrap toolchain: $("${BOOTSTRAP_DIR}/bin/go" version)"
+}
+
+build_go128() {
+  local bootstrap_goroot="$1"
+  local dest_dir="$2"
+  local log_file="$3"
+
+  # Build in a fixed path so pass1 and pass2 experience identical build paths.
+  rm -rf "${WORK_DIR}" "${dest_dir}"
+  mkdir -p "${WORK_DIR}"
+  tar -xzf "${SRC_TARBALL}" -C "${WORK_DIR}"
+
+  echo "[BUILD] Building Go ${GO128_VERSION} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
+  (
+    cd "${WORK_DIR}/go/src"
+    GOROOT_BOOTSTRAP="${bootstrap_goroot}" ./make.bash
+  ) 2>&1 | tee "${log_file}"
+
+  mv "${WORK_DIR}/go" "${dest_dir}"
+  rm -rf "${WORK_DIR}"
+  echo "[OK] Built: $("${dest_dir}/bin/go" version)"
+}
+
+hash_toolchain() {
+  local dir="$1"
+  local out_file="$2"
+  (
+    cd "${dir}"
+    {
+      echo "bin/go"
+      echo "bin/gofmt"
+      find pkg/tool -type f | sort
+    } | while IFS= read -r rel; do
+      printf "%s  %s\n" "$(sha256_file "${rel}")" "${rel}"
+    done
+  ) > "${out_file}"
+}
+
+verify_src
+
+case "${MODE}" in
+  build)
+    prepare_bootstrap
+    build_go128 "${BOOTSTRAP_DIR}" "${PASS1_DIR}" "${LOG_DIR}/stage7-go128-pass1.log"
+    ;;
+  verify)
+    if [[ ! -x "${PASS1_DIR}/bin/go" ]]; then
+      prepare_bootstrap
+      build_go128 "${BOOTSTRAP_DIR}" "${PASS1_DIR}" "${LOG_DIR}/stage7-go128-pass1.log"
+    fi
+    build_go128 "${PASS1_DIR}" "${PASS2_DIR}" "${LOG_DIR}/stage7-go128-pass2.log"
+
+    PASS1_SUMS="${ROOT_DIR}/out/pass1.sha256"
+    PASS2_SUMS="${ROOT_DIR}/out/pass2.sha256"
+    hash_toolchain "${PASS1_DIR}" "${PASS1_SUMS}"
+    hash_toolchain "${PASS2_DIR}" "${PASS2_SUMS}"
+
+    {
+      echo "Go ${GO128_VERSION} Double-Bootstrap Verification Report"
+      echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      echo "Host: $(uname -srm)"
+      echo "Source: ${GO128_TARBALL} (sha256=${GO128_SHA256})"
+      echo "Pass 1 version: $("${PASS1_DIR}/bin/go" version)"
+      echo "Pass 2 version: $("${PASS2_DIR}/bin/go" version)"
+      echo ""
+      if diff -u "${PASS1_SUMS}" "${PASS2_SUMS}"; then
+        echo "RESULT: PASS (bit-for-bit identical across all toolchain binaries)"
+      else
+        echo "RESULT: FAIL (differences detected between pass1 and pass2)"
+      fi
+      echo ""
+      echo "--- Toolchain SHA256 (pass2) ---"
+      cat "${PASS2_SUMS}"
+    } | tee "${REPORT_FILE}"
+
+    diff -u "${PASS1_SUMS}" "${PASS2_SUMS}" >/dev/null
+    ;;
+  *)
+    echo "Usage: $0 [build|verify]" >&2
+    exit 1
+    ;;
+esac
