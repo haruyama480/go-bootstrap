@@ -71,7 +71,10 @@ make export-all-artifacts
 
 ## 検証結果の確認
 
-`make verify` の結果は `out/verify-report.txt` に出力されます。Pass 1（`Go 1.26.12 → Go 1.28`）と Pass 2（`Go 1.28 → Go 1.28`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/darwin_arm64/*` の SHA256 がビット単位で完全一致することを確認できます。
+`make verify` は以下 2 つの再現性チェックを実行し、結果を `out/verify-report.txt` に出力します。
+
+1. **ローカル `darwin/arm64` ダブルブートストラップ一致検証**: Pass 1（`Go 1.26.12 → Go 1.28`）と Pass 2（`Go 1.28 → Go 1.28`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/darwin_arm64/*` の SHA256 がビット単位で完全一致することを確認。
+2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `go1.28rc1.linux-arm64.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-arm64.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-arm64.tar.gz` を使用）。
 
 ## ドキュメント
 

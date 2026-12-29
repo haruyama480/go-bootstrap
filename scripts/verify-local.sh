@@ -25,6 +25,8 @@ SRC_TARBALL="${ROOT_DIR}/cache/src/${GO128_TARBALL}"
 BOOTSTRAP_TARBALL="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap.tar.gz"
 BOOTSTRAP_DIR="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap"
 WORK_DIR="${ROOT_DIR}/out/stage7-work"
+DISTPACK_WORK_DIR="${ROOT_DIR}/out/stage7-distpack-work"
+DISTPACK_OUT_DIR="${ROOT_DIR}/out/distpack"
 PASS1_DIR="${ROOT_DIR}/out/go${GO128_VERSION}-pass1"
 PASS2_DIR="${ROOT_DIR}/out/go${GO128_VERSION}-pass2"
 LOG_DIR="${ROOT_DIR}/out/logs"
@@ -83,6 +85,36 @@ build_go128() {
   echo "[OK] Built: $("${dest_dir}/bin/go" version)"
 }
 
+build_official_distpack() {
+  local bootstrap_goroot="$1"
+  local log_file="$2"
+
+  rm -rf "${DISTPACK_WORK_DIR}" "${DISTPACK_OUT_DIR}"
+  mkdir -p "${DISTPACK_WORK_DIR}" "${DISTPACK_OUT_DIR}"
+  tar -xzf "${SRC_TARBALL}" -C "${DISTPACK_WORK_DIR}"
+
+  echo "[DISTPACK] Reproducing official ${GO128_OFFICIAL_TARBALL} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
+  # Match gorebuild's clean environment (unset CGO_ENABLED/CC/GOROOT_FINAL/etc.)
+  # so cmd/distpack produces a bit-for-bit identical archive to go.dev/dl/.
+  (
+    cd "${DISTPACK_WORK_DIR}/go/src"
+    env -i \
+      PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+      HOME="/tmp" \
+      GOTOOLCHAIN=local \
+      GOPROXY=off \
+      GOSUMDB=off \
+      GOOS=linux \
+      GOARCH=arm64 \
+      GOROOT_BOOTSTRAP="${bootstrap_goroot}" \
+      ./make.bash -distpack
+  ) 2>&1 | tee "${log_file}"
+
+  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${GO128_OFFICIAL_TARBALL}" "${DISTPACK_OUT_DIR}/"
+  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${GO128_TARBALL}" "${DISTPACK_OUT_DIR}/"
+  rm -rf "${DISTPACK_WORK_DIR}"
+}
+
 hash_toolchain() {
   local dir="$1"
   local out_file="$2"
@@ -117,25 +149,59 @@ case "${MODE}" in
     hash_toolchain "${PASS1_DIR}" "${PASS1_SUMS}"
     hash_toolchain "${PASS2_DIR}" "${PASS2_SUMS}"
 
+    # Reproduce the official Go binary distribution archive via -distpack
+    build_official_distpack "${PASS2_DIR}" "${LOG_DIR}/stage7-go128-distpack.log"
+
+    ACTUAL_OFFICIAL_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${GO128_OFFICIAL_TARBALL}")"
+    ACTUAL_SRC_DISTPACK_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${GO128_TARBALL}")"
+
+    DOUBLE_OK=0
+    if diff -u "${PASS1_SUMS}" "${PASS2_SUMS}" >/dev/null; then
+      DOUBLE_OK=1
+    fi
+
+    OFFICIAL_OK=0
+    if [[ "${ACTUAL_OFFICIAL_SHA256}" == "${GO128_OFFICIAL_SHA256}" ]] && \
+       [[ "${ACTUAL_SRC_DISTPACK_SHA256}" == "${GO128_SHA256}" ]]; then
+      OFFICIAL_OK=1
+    fi
+
     {
-      echo "Go ${GO128_VERSION} Double-Bootstrap Verification Report"
+      echo "Go ${GO128_VERSION} Reproducible Bootstrap Verification Report"
       echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
       echo "Host: $(uname -srm)"
       echo "Source: ${GO128_TARBALL} (sha256=${GO128_SHA256})"
       echo "Pass 1 version: $("${PASS1_DIR}/bin/go" version)"
       echo "Pass 2 version: $("${PASS2_DIR}/bin/go" version)"
       echo ""
-      if diff -u "${PASS1_SUMS}" "${PASS2_SUMS}"; then
+      echo "=== Check 1: Local darwin/arm64 Double-Bootstrap (Pass 1 vs Pass 2) ==="
+      if [[ "${DOUBLE_OK}" == "1" ]]; then
         echo "RESULT: PASS (bit-for-bit identical across all toolchain binaries)"
       else
         echo "RESULT: FAIL (differences detected between pass1 and pass2)"
+        diff -u "${PASS1_SUMS}" "${PASS2_SUMS}" || true
       fi
       echo ""
-      echo "--- Toolchain SHA256 (pass2) ---"
+      echo "=== Check 2: Official Go Distribution SHA256 Match (make.bash -distpack) ==="
+      echo "Target archive: ${GO128_OFFICIAL_TARBALL}"
+      echo "  official (go.dev/dl): ${GO128_OFFICIAL_SHA256}"
+      echo "  rebuilt  (distpack):  ${ACTUAL_OFFICIAL_SHA256}"
+      echo "Source archive: ${GO128_TARBALL}"
+      echo "  official (go.dev/dl): ${GO128_SHA256}"
+      echo "  rebuilt  (distpack):  ${ACTUAL_SRC_DISTPACK_SHA256}"
+      echo "Note: Official darwin-arm64.tar.gz binaries carry Google's Apple Developer ID"
+      echo "      code signatures, so exact archive SHA256 verification uses linux-arm64.tar.gz."
+      if [[ "${OFFICIAL_OK}" == "1" ]]; then
+        echo "RESULT: PASS (bit-for-bit identical to official go.dev/dl archive)"
+      else
+        echo "RESULT: FAIL (rebuilt distpack archive does not match official SHA256)"
+      fi
+      echo ""
+      echo "--- Local darwin/arm64 Toolchain SHA256 (pass2) ---"
       cat "${PASS2_SUMS}"
     } | tee "${REPORT_FILE}"
 
-    diff -u "${PASS1_SUMS}" "${PASS2_SUMS}" >/dev/null
+    [[ "${DOUBLE_OK}" == "1" && "${OFFICIAL_OK}" == "1" ]]
     ;;
   *)
     echo "Usage: $0 [build|verify]" >&2
