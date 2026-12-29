@@ -1,6 +1,6 @@
 # go-bootstrap
 
-最新の Go（Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、再現的に検証するためのリポジトリです。Mac Studio（Apple Silicon / `darwin/arm64`）環境を主対象に設計しています。
+最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、再現的に検証するためのリポジトリです。Mac Studio（Apple Silicon / `darwin/arm64`）環境を主対象に設計しています。
 
 ## ブートストラップチェーン（全 7 段階）
 
@@ -12,16 +12,17 @@
 | Stage 4 | Docker `linux/arm64` | Go 1.20.14 | Go 1.22.12 (`linux/arm64`) |
 | Stage 5 | Docker `linux/arm64` | Go 1.22.12 | Go 1.24.13 (`linux/arm64`) |
 | Stage 6 | Docker `linux/arm64` | Go 1.24.13 | Go 1.26.12 (`linux/arm64` ＋ `darwin/arm64` クロスブートストラップ) |
-| Stage 7 (Local) | **ローカル macOS (`darwin/arm64`)** | Go 1.26.12 | **Go 1.28rc1 (`darwin/arm64`)** ＋ ダブルブートストラップ検証 |
-| Stage 7 (Docker) | Docker `linux/arm64` (`make build-docker`) | Go 1.26.12 | **Go 1.28rc1 (`linux/arm64`)**（コンテナ内完結ビルド） |
+| Stage 7 (Local) | **ローカル macOS (`darwin/arm64`)** | Go 1.26.12 | **Target Go（`darwin/arm64`）** ＋ ダブルブートストラップ & 公式 `distpack` SHA256 検証 |
+| Stage 7 (Docker) | Docker `linux/arm64` (`make build-docker`) | Go 1.26.12 | **Target Go（`linux/arm64`）**（コンテナ内完結ビルド） |
 
-- 全ソースアーカイブは `versions.env` で公式 SHA256 をピン留めし、ビルド前に検証します。
-- Docker ビルド（Stage 1〜6）は全段 `--network=none`（かつ `apt-get` ゼロ）で実行します。
+- 全ソースアーカイブおよび公式バイナリチェックサムは `versions.env` でピン留めし、`scripts/update-versions.py` で自動生成できます。
+- Docker ビルド（Stage 1〜6 / 7）は全段 `--network=none`（かつ `apt-get` ゼロ）で実行します。
 - ローカル検証（Stage 7）は `PATH` からホストの既存 `go` を除外し、`GOTOOLCHAIN=local`・`GOPROXY=off`・`CGO_ENABLED=0` を強制して汚染を防ぎます。
 
 ## 前提環境
 
 - macOS (Apple Silicon / `darwin/arm64`)
+- Python 3（標準ライブラリのみ、`make update-versions` で使用）
 - Docker（Colima / OrbStack / Docker Desktop 等、`linux/amd64` エミュレーション有効）
 - `docker-buildx`（推奨: サイドターゲットによるキャッシュ再利用・遅延評価・`--output` に使用。未導入でも `make bootstrap` は legacy builder フォールバックで動作）
   - Homebrew での導入例: `brew install docker-buildx`（導入後、メッセージに従い CLI プラグインへリンク）
@@ -40,8 +41,8 @@ make bootstrap
 # ※ キャッシュを使わず完全ゼロから通し検証する場合:
 # make bootstrap NO_CACHE=1
 
-# 4. ローカル Mac Studio で Go 1.28 をビルド（Pass 1）＋ 自身で再ビルド（Pass 2）し、
-#    全ツールチェーンバイナリの SHA256 完全一致を検証
+# 4. ローカル Mac Studio で Target Go をビルド（Pass 1）＋ 自身で再ビルド（Pass 2）し、
+#    ダブルブートストラップ一致 & Go 公式配布アーカイブ SHA256 一致を検証
 make verify
 ```
 
@@ -62,7 +63,7 @@ make export-logs
 # 特定ステージの tar.gz + ビルドログを out/artifacts/ へ出力（stage1 〜 stage7）
 make export-stage STAGE=stage3
 
-# Docker 内で Stage 7（Go 1.28 linux/arm64）まで完結ビルドして out/docker-go128/ へ出力
+# Docker 内で Stage 7（Target Go linux/arm64）まで完結ビルドして out/docker-target/ へ出力
 make build-docker
 
 # 全ステージの tar.gz + ビルドログを out/artifacts/ へ一括出力
@@ -73,8 +74,71 @@ make export-all-artifacts
 
 `make verify` は以下 2 つの再現性チェックを実行し、結果を `out/verify-report.txt` に出力します。
 
-1. **ローカル `darwin/arm64` ダブルブートストラップ一致検証**: Pass 1（`Go 1.26.12 → Go 1.28`）と Pass 2（`Go 1.28 → Go 1.28`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/darwin_arm64/*` の SHA256 がビット単位で完全一致することを確認。
-2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `go1.28rc1.linux-arm64.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-arm64.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-arm64.tar.gz` を使用）。
+1. **ローカル `darwin/arm64` ダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/darwin_arm64/*` の SHA256 がビット単位で完全一致することを確認。
+2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `linux-arm64.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-arm64.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-arm64.tar.gz` を使用）。
+
+---
+
+## 新しい Go バージョン追加時の対応ガイド
+
+Go のブートストラップ要件はローリングポリシーに従い、**Go `1.N` には Go `1.M`（$M = N - 2$ を偶数に切り捨てたバージョン）** が必須です（詳細: [doc/bootstrap-requirements.md](doc/bootstrap-requirements.md)）。新しい Go バージョンが出たときは、ブートストラップ段数が増えるかどうかで手順が分かれます。
+
+### ケース 1: パッチ更新・RC → 正式版・奇数マイナー更新（自動化済み）
+
+- **対象例**:
+  - `go1.28rc1` → `go1.28.0` → `go1.28.1` → `go1.29.0`（Go 1.28・1.29 はいずれも Go 1.26 以上でビルド可能なため段数変化なし）
+  - 既存のブートストラップ段（`go1.26.12` → `go1.26.13` 等）のパッチ追従
+- **手順**: `versions.env` を自動再生成して検証するだけです（`Dockerfile`・`Makefile`・`scripts/` の編集は不要）。
+
+```bash
+# go.dev/dl/ の最新（RC 含む）で versions.env を再生成
+make update-versions
+
+# 最新安定版をターゲットにする場合
+make update-versions TARGET=latest-stable
+
+# バージョンを明示指定する場合
+make update-versions TARGET=1.28.0
+
+# 更新が必要かだけ確認する場合（ファイル変更なし）
+make check-versions
+
+# 差分確認後、全段ビルド＆検証
+git diff versions.env
+make all
+```
+
+### ケース 2: 偶数マイナー更新でブートストラップ段が 1 段増える場合（手動対応あり）
+
+- **対象例**: **Go 1.30**（Go 1.28 が必須）、**Go 1.32**（Go 1.30 が必須）など、新しい偶数マイナー系列の登場時。
+- `make update-versions TARGET=1.30.0` を実行すると、ブートストラップ段不足が自動検知されてエラーになります。
+- **編集が必要なのは以下の 3 ファイルのみ** です（`scripts/fetch.sh` と `scripts/verify-local.sh` は `STAGES` と `TARGET_*` を動的参照するため編集不要）：
+
+1. **`scripts/update-versions.py`**
+   - `BOOTSTRAP_MINORS` の末尾に新しいブートストラップ系列を追加します（例: Go 1.30 対応時は `[17, 20, 22, 24, 26, 28]`）。
+2. **`Dockerfile`**
+   - 先頭のグローバル `ARG` に新段の `GO128_TARBALL` / `GO128_SHA256` を追加。
+   - 旧最終ブートストラップ段（`stage6-go126`）の `GOOS=darwin GOARCH=arm64` を外し、Stage 3〜5 と同じ純粋な `linux/arm64` ビルドに変更。
+   - 新しい最終ブートストラップ段（`stage7-go128`：`GOOS=darwin GOARCH=arm64 ./make.bash`）を追加し、`pack-darwin-bootstrap` の `COPY --from` を `stage7-go128` に変更。
+   - Docker 版最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）へ繰り上げ、`archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-logs` / `export-all-artifacts` を更新。
+3. **`Makefile`**
+   - `DOCKER_BUILD_ARGS` に `--build-arg GO128_TARBALL=$(GO128_TARBALL)` / `GO128_SHA256=$(GO128_SHA256)` を追加。
+   - `build-docker` ターゲットの `export-stage7` を `export-stage8` へ更新（あわせて `help` の Stage 数を更新）。
+
+編集後、`versions.env` を自動生成して通し検証します：
+
+```bash
+make update-versions TARGET=1.30.0
+make all
+```
+
+### ケース 3: ベース Docker イメージのダイジェストを更新したい場合
+
+1. `docker manifest inspect <image>` で対象プラットフォーム（`linux/amd64` / `linux/arm64`）のダイジェストを確認。
+2. `scripts/update-versions.py` 先頭の `AMD64_BASE_IMAGE` / `ARM64_BASE_IMAGE` を更新。
+3. `make update-versions` で `versions.env` に反映し、`make pull-base && make bootstrap NO_CACHE=1 && make verify` で再検証。
+
+---
 
 ## ドキュメント
 

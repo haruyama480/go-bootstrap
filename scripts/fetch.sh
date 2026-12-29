@@ -50,12 +50,12 @@ fetch_and_verify() {
   echo "[OK] ${name} (downloaded, sha256 verified)"
 }
 
-fetch_and_verify "${GO14_TARBALL}"  "${GO14_URL}"  "${GO14_SHA256}"
-fetch_and_verify "${GO117_TARBALL}" "${GO117_URL}" "${GO117_SHA256}"
-fetch_and_verify "${GO120_TARBALL}" "${GO120_URL}" "${GO120_SHA256}"
-fetch_and_verify "${GO122_TARBALL}" "${GO122_URL}" "${GO122_SHA256}"
-fetch_and_verify "${GO124_TARBALL}" "${GO124_URL}" "${GO124_SHA256}"
-fetch_and_verify "${GO126_TARBALL}" "${GO126_URL}" "${GO126_SHA256}"
-fetch_and_verify "${GO128_TARBALL}" "${GO128_URL}" "${GO128_SHA256}"
+IFS=, read -ra stage_list <<< "${STAGES}"
+for prefix in "${stage_list[@]}"; do
+  tarball_var="${prefix}_TARBALL"
+  url_var="${prefix}_URL"
+  sha_var="${prefix}_SHA256"
+  fetch_and_verify "${!tarball_var}" "${!url_var}" "${!sha_var}"
+done
 
 echo "All source archives fetched and verified in ${CACHE_DIR}."

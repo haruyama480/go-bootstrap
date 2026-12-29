@@ -150,18 +150,18 @@ FROM scratch AS export-bootstrap
 COPY --from=pack-darwin-bootstrap /out/go-darwin-arm64-bootstrap.tar.gz /
 
 # =============================================================================
-# Stage 7 (Docker): Go 1.26.12 -> Go 1.28 (native linux/arm64)
+# Stage 7 (Docker): Go 1.26.x -> Target Go (native linux/arm64)
 # =============================================================================
-FROM --platform=linux/arm64 ${ARM64_BASE_IMAGE} AS stage7-go128
-ARG GO128_TARBALL
-ARG GO128_SHA256
+FROM --platform=linux/arm64 ${ARM64_BASE_IMAGE} AS stage7-target
+ARG TARGET_TARBALL
+ARG TARGET_SHA256
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
 
 COPY --from=stage6-go126 /out/go /bootstrap
-COPY cache/src/${GO128_TARBALL} /tmp/src.tar.gz
+COPY cache/src/${TARGET_TARBALL} /tmp/src.tar.gz
 RUN mkdir -p /out && \
-    echo "${GO128_SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
+    echo "${TARGET_SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
     tar -xzf /tmp/src.tar.gz -C /out && \
     rm -f /tmp/src.tar.gz && \
     (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /out/build.log && \
@@ -169,9 +169,9 @@ RUN mkdir -p /out && \
     rm -rf /bootstrap
 
 FROM --platform=linux/arm64 ${ARM64_BASE_IMAGE} AS archive-stage7
-COPY --from=stage7-go128 /out/go /tmp/go
-COPY --from=stage7-go128 /out/build.log /out/stage7-go128.log
-RUN tar -C /tmp -czf /out/stage7-go128.tar.gz go && rm -rf /tmp/go
+COPY --from=stage7-target /out/go /tmp/go
+COPY --from=stage7-target /out/build.log /out/stage7-target.log
+RUN tar -C /tmp -czf /out/stage7-target.tar.gz go && rm -rf /tmp/go
 
 FROM scratch AS export-stage7
 COPY --from=archive-stage7 /out/ /
@@ -180,13 +180,13 @@ COPY --from=archive-stage7 /out/ /
 # Side Targets (NOT included in main bootstrap chain; evaluated only on demand)
 # =============================================================================
 FROM scratch AS export-logs
-COPY --from=stage1-go14  /out/build.log /stage1-go14.log
-COPY --from=stage2-go117 /out/build.log /stage2-go117.log
-COPY --from=stage3-go120 /out/build.log /stage3-go120.log
-COPY --from=stage4-go122 /out/build.log /stage4-go122.log
-COPY --from=stage5-go124 /out/build.log /stage5-go124.log
-COPY --from=stage6-go126 /out/build.log /stage6-go126.log
-COPY --from=stage7-go128 /out/build.log /stage7-go128.log
+COPY --from=stage1-go14   /out/build.log /stage1-go14.log
+COPY --from=stage2-go117  /out/build.log /stage2-go117.log
+COPY --from=stage3-go120  /out/build.log /stage3-go120.log
+COPY --from=stage4-go122  /out/build.log /stage4-go122.log
+COPY --from=stage5-go124  /out/build.log /stage5-go124.log
+COPY --from=stage6-go126  /out/build.log /stage6-go126.log
+COPY --from=stage7-target /out/build.log /stage7-target.log
 
 FROM --platform=linux/arm64 ${ARM64_BASE_IMAGE} AS archive-stage1
 COPY --from=stage1-go14 /out/go /tmp/go

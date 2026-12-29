@@ -21,14 +21,14 @@ export CGO_ENABLED=0
 export TZ=UTC
 export LC_ALL=C
 
-SRC_TARBALL="${ROOT_DIR}/cache/src/${GO128_TARBALL}"
+SRC_TARBALL="${ROOT_DIR}/cache/src/${TARGET_TARBALL}"
 BOOTSTRAP_TARBALL="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap.tar.gz"
 BOOTSTRAP_DIR="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap"
 WORK_DIR="${ROOT_DIR}/out/stage7-work"
 DISTPACK_WORK_DIR="${ROOT_DIR}/out/stage7-distpack-work"
 DISTPACK_OUT_DIR="${ROOT_DIR}/out/distpack"
-PASS1_DIR="${ROOT_DIR}/out/go${GO128_VERSION}-pass1"
-PASS2_DIR="${ROOT_DIR}/out/go${GO128_VERSION}-pass2"
+PASS1_DIR="${ROOT_DIR}/out/go${TARGET_VERSION}-pass1"
+PASS2_DIR="${ROOT_DIR}/out/go${TARGET_VERSION}-pass2"
 LOG_DIR="${ROOT_DIR}/out/logs"
 REPORT_FILE="${ROOT_DIR}/out/verify-report.txt"
 
@@ -45,9 +45,9 @@ verify_src() {
   fi
   local actual
   actual="$(sha256_file "${SRC_TARBALL}")"
-  if [[ "${actual}" != "${GO128_SHA256}" ]]; then
-    echo "[ERROR] Source SHA256 mismatch for ${GO128_TARBALL}" >&2
-    echo "  expected: ${GO128_SHA256}" >&2
+  if [[ "${actual}" != "${TARGET_SHA256}" ]]; then
+    echo "[ERROR] Source SHA256 mismatch for ${TARGET_TARBALL}" >&2
+    echo "  expected: ${TARGET_SHA256}" >&2
     echo "  actual:   ${actual}" >&2
     exit 1
   fi
@@ -64,7 +64,7 @@ prepare_bootstrap() {
   echo "[INFO] Bootstrap toolchain: $("${BOOTSTRAP_DIR}/bin/go" version)"
 }
 
-build_go128() {
+build_target() {
   local bootstrap_goroot="$1"
   local dest_dir="$2"
   local log_file="$3"
@@ -74,7 +74,7 @@ build_go128() {
   mkdir -p "${WORK_DIR}"
   tar -xzf "${SRC_TARBALL}" -C "${WORK_DIR}"
 
-  echo "[BUILD] Building Go ${GO128_VERSION} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
+  echo "[BUILD] Building Go ${TARGET_VERSION} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
   (
     cd "${WORK_DIR}/go/src"
     GOROOT_BOOTSTRAP="${bootstrap_goroot}" ./make.bash
@@ -93,7 +93,7 @@ build_official_distpack() {
   mkdir -p "${DISTPACK_WORK_DIR}" "${DISTPACK_OUT_DIR}"
   tar -xzf "${SRC_TARBALL}" -C "${DISTPACK_WORK_DIR}"
 
-  echo "[DISTPACK] Reproducing official ${GO128_OFFICIAL_TARBALL} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
+  echo "[DISTPACK] Reproducing official ${TARGET_OFFICIAL_TARBALL} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
   # Match gorebuild's clean environment (unset CGO_ENABLED/CC/GOROOT_FINAL/etc.)
   # so cmd/distpack produces a bit-for-bit identical archive to go.dev/dl/.
   (
@@ -110,8 +110,8 @@ build_official_distpack() {
       ./make.bash -distpack
   ) 2>&1 | tee "${log_file}"
 
-  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${GO128_OFFICIAL_TARBALL}" "${DISTPACK_OUT_DIR}/"
-  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${GO128_TARBALL}" "${DISTPACK_OUT_DIR}/"
+  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${TARGET_OFFICIAL_TARBALL}" "${DISTPACK_OUT_DIR}/"
+  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${TARGET_TARBALL}" "${DISTPACK_OUT_DIR}/"
   rm -rf "${DISTPACK_WORK_DIR}"
 }
 
@@ -135,14 +135,14 @@ verify_src
 case "${MODE}" in
   build)
     prepare_bootstrap
-    build_go128 "${BOOTSTRAP_DIR}" "${PASS1_DIR}" "${LOG_DIR}/stage7-go128-pass1.log"
+    build_target "${BOOTSTRAP_DIR}" "${PASS1_DIR}" "${LOG_DIR}/stage7-target-pass1.log"
     ;;
   verify)
     if [[ ! -x "${PASS1_DIR}/bin/go" ]]; then
       prepare_bootstrap
-      build_go128 "${BOOTSTRAP_DIR}" "${PASS1_DIR}" "${LOG_DIR}/stage7-go128-pass1.log"
+      build_target "${BOOTSTRAP_DIR}" "${PASS1_DIR}" "${LOG_DIR}/stage7-target-pass1.log"
     fi
-    build_go128 "${PASS1_DIR}" "${PASS2_DIR}" "${LOG_DIR}/stage7-go128-pass2.log"
+    build_target "${PASS1_DIR}" "${PASS2_DIR}" "${LOG_DIR}/stage7-target-pass2.log"
 
     PASS1_SUMS="${ROOT_DIR}/out/pass1.sha256"
     PASS2_SUMS="${ROOT_DIR}/out/pass2.sha256"
@@ -150,10 +150,10 @@ case "${MODE}" in
     hash_toolchain "${PASS2_DIR}" "${PASS2_SUMS}"
 
     # Reproduce the official Go binary distribution archive via -distpack
-    build_official_distpack "${PASS2_DIR}" "${LOG_DIR}/stage7-go128-distpack.log"
+    build_official_distpack "${PASS2_DIR}" "${LOG_DIR}/stage7-target-distpack.log"
 
-    ACTUAL_OFFICIAL_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${GO128_OFFICIAL_TARBALL}")"
-    ACTUAL_SRC_DISTPACK_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${GO128_TARBALL}")"
+    ACTUAL_OFFICIAL_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${TARGET_OFFICIAL_TARBALL}")"
+    ACTUAL_SRC_DISTPACK_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${TARGET_TARBALL}")"
 
     DOUBLE_OK=0
     if diff -u "${PASS1_SUMS}" "${PASS2_SUMS}" >/dev/null; then
@@ -161,16 +161,16 @@ case "${MODE}" in
     fi
 
     OFFICIAL_OK=0
-    if [[ "${ACTUAL_OFFICIAL_SHA256}" == "${GO128_OFFICIAL_SHA256}" ]] && \
-       [[ "${ACTUAL_SRC_DISTPACK_SHA256}" == "${GO128_SHA256}" ]]; then
+    if [[ "${ACTUAL_OFFICIAL_SHA256}" == "${TARGET_OFFICIAL_SHA256}" ]] && \
+       [[ "${ACTUAL_SRC_DISTPACK_SHA256}" == "${TARGET_SHA256}" ]]; then
       OFFICIAL_OK=1
     fi
 
     {
-      echo "Go ${GO128_VERSION} Reproducible Bootstrap Verification Report"
+      echo "Go ${TARGET_VERSION} Reproducible Bootstrap Verification Report"
       echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
       echo "Host: $(uname -srm)"
-      echo "Source: ${GO128_TARBALL} (sha256=${GO128_SHA256})"
+      echo "Source: ${TARGET_TARBALL} (sha256=${TARGET_SHA256})"
       echo "Pass 1 version: $("${PASS1_DIR}/bin/go" version)"
       echo "Pass 2 version: $("${PASS2_DIR}/bin/go" version)"
       echo ""
@@ -183,11 +183,11 @@ case "${MODE}" in
       fi
       echo ""
       echo "=== Check 2: Official Go Distribution SHA256 Match (make.bash -distpack) ==="
-      echo "Target archive: ${GO128_OFFICIAL_TARBALL}"
-      echo "  official (go.dev/dl): ${GO128_OFFICIAL_SHA256}"
+      echo "Target archive: ${TARGET_OFFICIAL_TARBALL}"
+      echo "  official (go.dev/dl): ${TARGET_OFFICIAL_SHA256}"
       echo "  rebuilt  (distpack):  ${ACTUAL_OFFICIAL_SHA256}"
-      echo "Source archive: ${GO128_TARBALL}"
-      echo "  official (go.dev/dl): ${GO128_SHA256}"
+      echo "Source archive: ${TARGET_TARBALL}"
+      echo "  official (go.dev/dl): ${TARGET_SHA256}"
       echo "  rebuilt  (distpack):  ${ACTUAL_SRC_DISTPACK_SHA256}"
       echo "Note: Official darwin-arm64.tar.gz binaries carry Google's Apple Developer ID"
       echo "      code signatures, so exact archive SHA256 verification uses linux-arm64.tar.gz."

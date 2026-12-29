@@ -5,6 +5,7 @@ SHELL := /usr/bin/env bash
 
 NO_CACHE ?= 0
 STAGE ?= stage1
+TARGET ?= latest
 
 DOCKER_BUILD_ARGS := \
 	--build-arg AMD64_BASE_IMAGE=$(AMD64_BASE_IMAGE) \
@@ -21,8 +22,8 @@ DOCKER_BUILD_ARGS := \
 	--build-arg GO124_SHA256=$(GO124_SHA256) \
 	--build-arg GO126_TARBALL=$(GO126_TARBALL) \
 	--build-arg GO126_SHA256=$(GO126_SHA256) \
-	--build-arg GO128_TARBALL=$(GO128_TARBALL) \
-	--build-arg GO128_SHA256=$(GO128_SHA256)
+	--build-arg TARGET_TARBALL=$(TARGET_TARBALL) \
+	--build-arg TARGET_SHA256=$(TARGET_SHA256)
 
 ifeq ($(NO_CACHE),1)
 DOCKER_CACHE_FLAG := --no-cache
@@ -63,17 +64,23 @@ define docker_export
 	fi
 endef
 
-.PHONY: help fetch pull-base bootstrap build build-docker verify all export-logs export-stage export-all-artifacts clean distclean
+.PHONY: help update-versions check-versions fetch pull-base bootstrap build build-docker verify all export-logs export-stage export-all-artifacts clean distclean
 
 help:
+	@echo "Current target: Go $(TARGET_VERSION)"
+	@echo ""
 	@echo "Targets:"
+	@echo "  make update-versions [TARGET=latest|latest-stable|1.28.0]"
+	@echo "                             Regenerate versions.env from official go.dev/dl JSON"
+	@echo "  make check-versions [TARGET=latest]"
+	@echo "                             Check if versions.env is up to date (no changes)"
 	@echo "  make fetch                 Download and SHA256-verify all Go source archives"
 	@echo "  make pull-base             Pre-pull pinned Docker base images"
 	@echo "  make bootstrap             Build Stage 1..6 in Docker (--network=none) -> out/bootstrap/"
 	@echo "                             (pass NO_CACHE=1 for a full from-scratch rebuild)"
-	@echo "  make build                 Build Go $(GO128_VERSION) locally on darwin/arm64 (Pass 1)"
-	@echo "  make build-docker          Build Go $(GO128_VERSION) in Docker (Stage 7, linux/arm64) -> out/docker-go128/"
-	@echo "  make verify                Double-bootstrap Go $(GO128_VERSION) locally and verify SHA256 match"
+	@echo "  make build                 Build Go $(TARGET_VERSION) locally on darwin/arm64 (Pass 1)"
+	@echo "  make build-docker          Build Go $(TARGET_VERSION) in Docker (Stage 7, linux/arm64) -> out/docker-target/"
+	@echo "  make verify                Double-bootstrap Go $(TARGET_VERSION) + verify official distpack SHA256"
 	@echo "  make all                   Run fetch -> bootstrap -> build -> verify"
 	@echo "  make export-logs           Export Stage 1..7 build logs to out/logs/"
 	@echo "  make export-stage STAGE=stage3"
@@ -81,6 +88,12 @@ help:
 	@echo "  make export-all-artifacts  Export all Stage 1..7 tar.gz + logs to out/artifacts/"
 	@echo "  make clean                 Remove out/ (keep cache/src/)"
 	@echo "  make distclean             Remove out/ and cache/"
+
+update-versions:
+	@./scripts/update-versions.py --target "$(TARGET)"
+
+check-versions:
+	@./scripts/update-versions.py --target "$(TARGET)" --check
 
 fetch:
 	@./scripts/fetch.sh
@@ -96,7 +109,7 @@ build:
 	@./scripts/verify-local.sh build
 
 build-docker:
-	$(call docker_export,export-stage7,out/docker-go128)
+	$(call docker_export,export-stage7,out/docker-target)
 
 verify:
 	@./scripts/verify-local.sh verify
