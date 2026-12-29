@@ -14,6 +14,41 @@ if command -v go >/dev/null 2>&1; then
   exit 1
 fi
 
+# Detect host OS/arch unless explicitly passed by Makefile
+detect_goos() {
+  case "$(uname -s)" in
+    Darwin) echo "darwin" ;;
+    Linux)  echo "linux" ;;
+    *) echo "[ERROR] Unsupported OS: $(uname -s)" >&2; exit 1 ;;
+  esac
+}
+
+detect_goarch() {
+  case "$(uname -m)" in
+    arm64|aarch64) echo "arm64" ;;
+    x86_64|amd64)  echo "amd64" ;;
+    *) echo "[ERROR] Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+  esac
+}
+
+HOST_GOOS="${HOST_GOOS:-$(detect_goos)}"
+HOST_GOARCH="${HOST_GOARCH:-$(detect_goarch)}"
+
+case "${HOST_GOARCH}" in
+  amd64)
+    OFFICIAL_TARBALL="${TARGET_OFFICIAL_LINUX_AMD64_TARBALL}"
+    OFFICIAL_SHA256="${TARGET_OFFICIAL_LINUX_AMD64_SHA256}"
+    ;;
+  arm64)
+    OFFICIAL_TARBALL="${TARGET_OFFICIAL_LINUX_ARM64_TARBALL}"
+    OFFICIAL_SHA256="${TARGET_OFFICIAL_LINUX_ARM64_SHA256}"
+    ;;
+  *)
+    echo "[ERROR] Unsupported HOST_GOARCH: ${HOST_GOARCH}" >&2
+    exit 1
+    ;;
+esac
+
 export GOTOOLCHAIN=local
 export GOPROXY=off
 export GOSUMDB=off
@@ -22,8 +57,9 @@ export TZ=UTC
 export LC_ALL=C
 
 SRC_TARBALL="${ROOT_DIR}/cache/src/${TARGET_TARBALL}"
-BOOTSTRAP_TARBALL="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap.tar.gz"
-BOOTSTRAP_DIR="${ROOT_DIR}/out/bootstrap/go-darwin-arm64-bootstrap"
+BOOTSTRAP_NAME="go-${HOST_GOOS}-${HOST_GOARCH}-bootstrap"
+BOOTSTRAP_TARBALL="${ROOT_DIR}/out/bootstrap/${BOOTSTRAP_NAME}.tar.gz"
+BOOTSTRAP_DIR="${ROOT_DIR}/out/bootstrap/${BOOTSTRAP_NAME}"
 WORK_DIR="${ROOT_DIR}/out/stage7-work"
 DISTPACK_WORK_DIR="${ROOT_DIR}/out/stage7-distpack-work"
 DISTPACK_OUT_DIR="${ROOT_DIR}/out/distpack"
@@ -35,7 +71,11 @@ REPORT_FILE="${ROOT_DIR}/out/verify-report.txt"
 mkdir -p "${LOG_DIR}"
 
 sha256_file() {
-  shasum -a 256 "$1" | awk '{print $1}'
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
 }
 
 verify_src() {
@@ -74,7 +114,7 @@ build_target() {
   mkdir -p "${WORK_DIR}"
   tar -xzf "${SRC_TARBALL}" -C "${WORK_DIR}"
 
-  echo "[BUILD] Building Go ${TARGET_VERSION} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
+  echo "[BUILD] Building Go ${TARGET_VERSION} (${HOST_GOOS}/${HOST_GOARCH}) using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
   (
     cd "${WORK_DIR}/go/src"
     GOROOT_BOOTSTRAP="${bootstrap_goroot}" ./make.bash
@@ -93,7 +133,7 @@ build_official_distpack() {
   mkdir -p "${DISTPACK_WORK_DIR}" "${DISTPACK_OUT_DIR}"
   tar -xzf "${SRC_TARBALL}" -C "${DISTPACK_WORK_DIR}"
 
-  echo "[DISTPACK] Reproducing official ${TARGET_OFFICIAL_TARBALL} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
+  echo "[DISTPACK] Reproducing official ${OFFICIAL_TARBALL} using GOROOT_BOOTSTRAP=${bootstrap_goroot}"
   # Match gorebuild's clean environment (unset CGO_ENABLED/CC/GOROOT_FINAL/etc.)
   # so cmd/distpack produces a bit-for-bit identical archive to go.dev/dl/.
   (
@@ -105,12 +145,12 @@ build_official_distpack() {
       GOPROXY=off \
       GOSUMDB=off \
       GOOS=linux \
-      GOARCH=arm64 \
+      GOARCH="${HOST_GOARCH}" \
       GOROOT_BOOTSTRAP="${bootstrap_goroot}" \
       ./make.bash -distpack
   ) 2>&1 | tee "${log_file}"
 
-  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${TARGET_OFFICIAL_TARBALL}" "${DISTPACK_OUT_DIR}/"
+  cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${OFFICIAL_TARBALL}" "${DISTPACK_OUT_DIR}/"
   cp "${DISTPACK_WORK_DIR}/go/pkg/distpack/${TARGET_TARBALL}" "${DISTPACK_OUT_DIR}/"
   rm -rf "${DISTPACK_WORK_DIR}"
 }
@@ -152,7 +192,7 @@ case "${MODE}" in
     # Reproduce the official Go binary distribution archive via -distpack
     build_official_distpack "${PASS2_DIR}" "${LOG_DIR}/stage7-target-distpack.log"
 
-    ACTUAL_OFFICIAL_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${TARGET_OFFICIAL_TARBALL}")"
+    ACTUAL_OFFICIAL_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${OFFICIAL_TARBALL}")"
     ACTUAL_SRC_DISTPACK_SHA256="$(sha256_file "${DISTPACK_OUT_DIR}/${TARGET_TARBALL}")"
 
     DOUBLE_OK=0
@@ -161,7 +201,7 @@ case "${MODE}" in
     fi
 
     OFFICIAL_OK=0
-    if [[ "${ACTUAL_OFFICIAL_SHA256}" == "${TARGET_OFFICIAL_SHA256}" ]] && \
+    if [[ "${ACTUAL_OFFICIAL_SHA256}" == "${OFFICIAL_SHA256}" ]] && \
        [[ "${ACTUAL_SRC_DISTPACK_SHA256}" == "${TARGET_SHA256}" ]]; then
       OFFICIAL_OK=1
     fi
@@ -169,12 +209,12 @@ case "${MODE}" in
     {
       echo "Go ${TARGET_VERSION} Reproducible Bootstrap Verification Report"
       echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-      echo "Host: $(uname -srm)"
+      echo "Host: $(uname -srm) (${HOST_GOOS}/${HOST_GOARCH})"
       echo "Source: ${TARGET_TARBALL} (sha256=${TARGET_SHA256})"
       echo "Pass 1 version: $("${PASS1_DIR}/bin/go" version)"
       echo "Pass 2 version: $("${PASS2_DIR}/bin/go" version)"
       echo ""
-      echo "=== Check 1: Local darwin/arm64 Double-Bootstrap (Pass 1 vs Pass 2) ==="
+      echo "=== Check 1: Local ${HOST_GOOS}/${HOST_GOARCH} Double-Bootstrap (Pass 1 vs Pass 2) ==="
       if [[ "${DOUBLE_OK}" == "1" ]]; then
         echo "RESULT: PASS (bit-for-bit identical across all toolchain binaries)"
       else
@@ -183,21 +223,23 @@ case "${MODE}" in
       fi
       echo ""
       echo "=== Check 2: Official Go Distribution SHA256 Match (make.bash -distpack) ==="
-      echo "Target archive: ${TARGET_OFFICIAL_TARBALL}"
-      echo "  official (go.dev/dl): ${TARGET_OFFICIAL_SHA256}"
+      echo "Target archive: ${OFFICIAL_TARBALL}"
+      echo "  official (go.dev/dl): ${OFFICIAL_SHA256}"
       echo "  rebuilt  (distpack):  ${ACTUAL_OFFICIAL_SHA256}"
       echo "Source archive: ${TARGET_TARBALL}"
       echo "  official (go.dev/dl): ${TARGET_SHA256}"
       echo "  rebuilt  (distpack):  ${ACTUAL_SRC_DISTPACK_SHA256}"
-      echo "Note: Official darwin-arm64.tar.gz binaries carry Google's Apple Developer ID"
-      echo "      code signatures, so exact archive SHA256 verification uses linux-arm64.tar.gz."
+      if [[ "${HOST_GOOS}" == "darwin" ]]; then
+        echo "Note: Official darwin-*.tar.gz binaries carry Google's Apple Developer ID"
+        echo "      code signatures, so exact archive SHA256 verification uses ${OFFICIAL_TARBALL}."
+      fi
       if [[ "${OFFICIAL_OK}" == "1" ]]; then
         echo "RESULT: PASS (bit-for-bit identical to official go.dev/dl archive)"
       else
         echo "RESULT: FAIL (rebuilt distpack archive does not match official SHA256)"
       fi
       echo ""
-      echo "--- Local darwin/arm64 Toolchain SHA256 (pass2) ---"
+      echo "--- Local ${HOST_GOOS}/${HOST_GOARCH} Toolchain SHA256 (pass2) ---"
       cat "${PASS2_SUMS}"
     } | tee "${REPORT_FILE}"
 

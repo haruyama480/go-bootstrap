@@ -1,19 +1,29 @@
 # go-bootstrap
 
-最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、再現的に検証するためのリポジトリです。Mac Studio（Apple Silicon / `darwin/arm64`）環境を主対象に設計しています。
+最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、再現的に検証するためのリポジトリです。**macOS (`darwin/arm64`, `darwin/amd64`)** および **Linux (`linux/amd64`, `linux/arm64`)** に対応しています。
+
+## 対応プラットフォームと実行方式
+
+`Makefile` が `uname` からホスト OS / アーキテクチャを自動判定します（明示上書きも可能）。
+
+| ホスト環境 | Docker (Stage 1〜6) | ローカル (Stage 7 + Verify) |
+|---|---|---|
+| **macOS `arm64`** (Mac Studio 等) | Stage 1〜2: `linux/amd64`（エミュレーション）<br>Stage 3〜6: `linux/arm64`（ネイティブ）→ `darwin/arm64` bootstrap 出力 | ローカル `darwin/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
+| **Linux `amd64`** | **全段 `linux/amd64` ネイティブ（エミュレーションなし）** | ローカル `linux/amd64` ビルド＋ダブル検証＋公式 `linux-amd64.tar.gz` SHA256 照合 |
+| **Linux `arm64`** | Stage 1〜2: `linux/amd64`（`binfmt_misc` / QEMU）<br>Stage 3〜6: `linux/arm64`（ネイティブ） | ローカル `linux/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
 
 ## ブートストラップチェーン（全 7 段階）
 
 | Stage | ビルド環境 | 入力 | 出力 |
 |---|---|---|---|
 | Stage 1 | Docker `linux/amd64` (`gcc:8.5` 固定) | C コンパイラ | Go 1.4 (`go1.4-bootstrap-20171003`) |
-| Stage 2 | Docker `linux/amd64` (`gcc:8.5` 固定) | Go 1.4 | Go 1.17.13 (`linux/arm64` クロスブートストラップ) |
-| Stage 3 | Docker `linux/arm64` (`debian:bookworm-slim` 固定) | Go 1.17.13 | Go 1.20.14 (`linux/arm64`) |
-| Stage 4 | Docker `linux/arm64` | Go 1.20.14 | Go 1.22.12 (`linux/arm64`) |
-| Stage 5 | Docker `linux/arm64` | Go 1.22.12 | Go 1.24.13 (`linux/arm64`) |
-| Stage 6 | Docker `linux/arm64` | Go 1.24.13 | Go 1.26.12 (`linux/arm64` ＋ `darwin/arm64` クロスブートストラップ) |
-| Stage 7 (Local) | **ローカル macOS (`darwin/arm64`)** | Go 1.26.12 | **Target Go（`darwin/arm64`）** ＋ ダブルブートストラップ & 公式 `distpack` SHA256 検証 |
-| Stage 7 (Docker) | Docker `linux/arm64` (`make build-docker`) | Go 1.26.12 | **Target Go（`linux/arm64`）**（コンテナ内完結ビルド） |
+| Stage 2 | Docker `linux/amd64` (`gcc:8.5` 固定) | Go 1.4 | Go 1.17.13 (`linux/${BUILD_ARCH}` ブートストラップ) |
+| Stage 3 | Docker `linux/${BUILD_ARCH}` (`debian:bookworm-slim` 固定) | Go 1.17.13 | Go 1.20.14 (`linux/${BUILD_ARCH}`) |
+| Stage 4 | Docker `linux/${BUILD_ARCH}` | Go 1.20.14 | Go 1.22.12 (`linux/${BUILD_ARCH}`) |
+| Stage 5 | Docker `linux/${BUILD_ARCH}` | Go 1.22.12 | Go 1.24.13 (`linux/${BUILD_ARCH}`) |
+| Stage 6 | Docker `linux/${BUILD_ARCH}` | Go 1.24.13 | Go 1.26.12 (`linux/${BUILD_ARCH}` ＋ `${HOST_GOOS}/${HOST_GOARCH}` ブートストラップ) |
+| Stage 7 (Local) | **ローカル `${HOST_GOOS}/${HOST_GOARCH}`** | Go 1.26.12 | **Target Go** ＋ ダブルブートストラップ & 公式 `distpack` SHA256 検証 |
+| Stage 7 (Docker) | Docker `linux/${BUILD_ARCH}` (`make build-docker`) | Go 1.26.12 | **Target Go (`linux/${BUILD_ARCH}`)**（コンテナ内完結ビルド） |
 
 - 全ソースアーカイブおよび公式バイナリチェックサムは `versions.env` でピン留めし、`scripts/update-versions.py` で自動生成できます。
 - Docker ビルド（Stage 1〜6 / 7）は全段 `--network=none`（かつ `apt-get` ゼロ）で実行します。
@@ -21,11 +31,10 @@
 
 ## 前提環境
 
-- macOS (Apple Silicon / `darwin/arm64`)
-- Python 3（標準ライブラリのみ、`make update-versions` で使用）
-- Docker（Colima / OrbStack / Docker Desktop 等、`linux/amd64` エミュレーション有効）
+- macOS (`arm64` / `amd64`) または Linux (`amd64` / `arm64`)
+- GNU Make / bash / Python 3（標準ライブラリのみ、`make update-versions` で使用）
+- Docker（`arm64` ホストでは Stage 1〜2 のため `linux/amd64` エミュレーションが有効であること。macOS の Colima / Docker Desktop は標準対応、Linux `arm64` は `qemu-user-static` / `binfmt_misc` を導入）
 - `docker-buildx`（推奨: サイドターゲットによるキャッシュ再利用・遅延評価・`--output` に使用。未導入でも `make bootstrap` は legacy builder フォールバックで動作）
-  - Homebrew での導入例: `brew install docker-buildx`（導入後、メッセージに従い CLI プラグインへリンク）
 
 ## 使い方
 
@@ -36,12 +45,12 @@ make fetch
 # 2. (任意) ベースイメージを事前取得
 make pull-base
 
-# 3. Docker で Stage 1〜6 を --network=none でビルドし、Go 1.26 darwin/arm64 bootstrap を生成
+# 3. Docker で Stage 1〜6 を --network=none でビルドし、ホスト向け Go 1.26 bootstrap を生成
 make bootstrap
 # ※ キャッシュを使わず完全ゼロから通し検証する場合:
 # make bootstrap NO_CACHE=1
 
-# 4. ローカル Mac Studio で Target Go をビルド（Pass 1）＋ 自身で再ビルド（Pass 2）し、
+# 4. ローカルで Target Go をビルド（Pass 1）＋ 自身で再ビルド（Pass 2）し、
 #    ダブルブートストラップ一致 & Go 公式配布アーカイブ SHA256 一致を検証
 make verify
 ```
@@ -52,7 +61,7 @@ make verify
 make all
 ```
 
-### 途中ステージのログ・`tar.gz` 取得（サイドターゲット）
+### 途中ステージのログ・`tar.gz` 取得や別アーキテクチャの Docker ビルド
 
 メインチェーン（`export-bootstrap`）のレイヤーには含めず、必要なときだけ別ターゲットで取り出せます（キャッシュ再利用のため `docker-buildx` の利用を推奨）。
 
@@ -63,8 +72,12 @@ make export-logs
 # 特定ステージの tar.gz + ビルドログを out/artifacts/ へ出力（stage1 〜 stage7）
 make export-stage STAGE=stage3
 
-# Docker 内で Stage 7（Target Go linux/arm64）まで完結ビルドして out/docker-target/ へ出力
+# Docker 内で Stage 7（Target Go linux/${BUILD_ARCH}）まで完結ビルドして out/docker-target/ へ出力
 make build-docker
+
+# 例: Mac Studio 上から linux/amd64 向け Docker パイプラインをビルドする場合
+make pull-base BUILD_ARCH=amd64
+make build-docker HOST_GOOS=linux HOST_GOARCH=amd64 BUILD_ARCH=amd64
 
 # 全ステージの tar.gz + ビルドログを out/artifacts/ へ一括出力
 make export-all-artifacts
@@ -74,8 +87,8 @@ make export-all-artifacts
 
 `make verify` は以下 2 つの再現性チェックを実行し、結果を `out/verify-report.txt` に出力します。
 
-1. **ローカル `darwin/arm64` ダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/darwin_arm64/*` の SHA256 がビット単位で完全一致することを確認。
-2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `linux-arm64.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-arm64.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-arm64.tar.gz` を使用）。
+1. **ローカルダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/${HOST_GOOS}_${HOST_GOARCH}/*` の SHA256 がビット単位で完全一致することを確認。
+2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `linux-${HOST_GOARCH}.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-*.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-${HOST_GOARCH}.tar.gz` を使用）。
 
 ---
 
@@ -118,8 +131,8 @@ make all
    - `BOOTSTRAP_MINORS` の末尾に新しいブートストラップ系列を追加します（例: Go 1.30 対応時は `[17, 20, 22, 24, 26, 28]`）。
 2. **`Dockerfile`**
    - 先頭のグローバル `ARG` に新段の `GO128_TARBALL` / `GO128_SHA256` を追加。
-   - 旧最終ブートストラップ段（`stage6-go126`）の `GOOS=darwin GOARCH=arm64` を外し、Stage 3〜5 と同じ純粋な `linux/arm64` ビルドに変更。
-   - 新しい最終ブートストラップ段（`stage7-go128`：`GOOS=darwin GOARCH=arm64 ./make.bash`）を追加し、`pack-darwin-bootstrap` の `COPY --from` を `stage7-go128` に変更。
+   - 旧最終ブートストラップ段（`stage6-go126`）の `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH}` を外し、Stage 3〜5 と同じ純粋な `linux/${BUILD_ARCH}` ビルドに変更。
+   - 新しい最終ブートストラップ段（`stage7-go128`：`GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash`）を追加し、`pack-host-bootstrap` の `COPY --from` を `stage7-go128` に変更。
    - Docker 版最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）へ繰り上げ、`archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-logs` / `export-all-artifacts` を更新。
 3. **`Makefile`**
    - `DOCKER_BUILD_ARGS` に `--build-arg GO128_TARBALL=$(GO128_TARBALL)` / `GO128_SHA256=$(GO128_SHA256)` を追加。
@@ -135,7 +148,7 @@ make all
 ### ケース 3: ベース Docker イメージのダイジェストを更新したい場合
 
 1. `docker manifest inspect <image>` で対象プラットフォーム（`linux/amd64` / `linux/arm64`）のダイジェストを確認。
-2. `scripts/update-versions.py` 先頭の `AMD64_BASE_IMAGE` / `ARM64_BASE_IMAGE` を更新。
+2. `scripts/update-versions.py` 先頭の `GCC_AMD64_BASE_IMAGE` / `LINUX_AMD64_BASE_IMAGE` / `LINUX_ARM64_BASE_IMAGE` を更新。
 3. `make update-versions` で `versions.env` に反映し、`make pull-base && make bootstrap NO_CACHE=1 && make verify` で再検証。
 
 ---

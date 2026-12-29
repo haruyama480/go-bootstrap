@@ -13,8 +13,11 @@ from pathlib import Path
 DL_JSON_URL = "https://go.dev/dl/?mode=json&include=all"
 
 # Pinned container base images (update manually when refreshing base images)
-AMD64_BASE_IMAGE = "gcc@sha256:4717f1177825f3e6b08171d9d4355f9f599a968477805b0c7abd81d013a1e84d"
-ARM64_BASE_IMAGE = "debian@sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5"
+# gcc:8.5 (linux/amd64) - Stage 1..2 (Go 1.4 C bootstrap + Go 1.17 cross-bootstrap)
+GCC_AMD64_BASE_IMAGE = "gcc@sha256:4717f1177825f3e6b08171d9d4355f9f599a968477805b0c7abd81d013a1e84d"
+# debian:bookworm-slim (linux/amd64 & linux/arm64) - Stage 3..7
+LINUX_AMD64_BASE_IMAGE = "debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b"
+LINUX_ARM64_BASE_IMAGE = "debian@sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5"
 
 # Stage 1 (Go 1.4 C bootstrap) is not listed in go.dev/dl JSON and is permanently fixed.
 GO14 = {
@@ -30,9 +33,11 @@ GO14 = {
 # and update Dockerfile / Makefile per README.md.
 BOOTSTRAP_MINORS = [17, 20, 22, 24, 26]
 
-# Unsigned official binary archive used for offline bit-for-bit distpack SHA256 verification.
-OFFICIAL_OS = "linux"
-OFFICIAL_ARCH = "arm64"
+# Unsigned official binary archives used for offline bit-for-bit distpack SHA256 verification.
+OFFICIAL_TARGETS = [
+    ("linux", "amd64", "LINUX_AMD64"),
+    ("linux", "arm64", "LINUX_ARM64"),
+]
 
 VERSION_RE = re.compile(r"^go1\.(\d+)(?:\.(\d+))?(?:(beta|rc)(\d+))?$")
 
@@ -157,9 +162,10 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
         "",
         "# Base images (pinned by platform-specific digest)",
         "# gcc:8.5 (linux/amd64) - includes gcc 8.5, bash, tar, coreutils (no apt-get needed)",
-        f"AMD64_BASE_IMAGE={AMD64_BASE_IMAGE}",
-        "# debian:bookworm-slim (linux/arm64) - minimal runtime with bash, tar, coreutils",
-        f"ARM64_BASE_IMAGE={ARM64_BASE_IMAGE}",
+        f"GCC_AMD64_BASE_IMAGE={GCC_AMD64_BASE_IMAGE}",
+        "# debian:bookworm-slim (linux/amd64 & linux/arm64) - minimal runtime with bash, tar, coreutils",
+        f"LINUX_AMD64_BASE_IMAGE={LINUX_AMD64_BASE_IMAGE}",
+        f"LINUX_ARM64_BASE_IMAGE={LINUX_ARM64_BASE_IMAGE}",
         "",
     ]
 
@@ -185,11 +191,11 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
         src = find_file(rel, kind="source")
         key = f"GO1{minor}"
         if idx == 2:
-            desc = f"Stage {idx}: Go {ver} ({prev_label} -> linux/arm64 bootstrap)"
+            desc = f"Stage {idx}: Go {ver} ({prev_label} -> linux/BUILD_ARCH bootstrap)"
         elif idx == len(BOOTSTRAP_MINORS) + 1:
-            desc = f"Stage {idx}: Go {ver} ({prev_label} -> Go {ver} + darwin/arm64 bootstrap)"
+            desc = f"Stage {idx}: Go {ver} ({prev_label} -> Go {ver} + host bootstrap)"
         else:
-            desc = f"Stage {idx}: Go {ver} ({prev_label} -> Go {ver}, linux/arm64)"
+            desc = f"Stage {idx}: Go {ver} ({prev_label} -> Go {ver}, linux/BUILD_ARCH)"
         lines.extend([
             f"# {desc}",
             f"{key}_VERSION={ver}",
@@ -203,7 +209,6 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
     # Final target stage
     target_ver = strip_go_prefix(target_ver_full)
     target_src = find_file(target_rel, kind="source")
-    target_bin = find_file(target_rel, kind="archive", os_name=OFFICIAL_OS, arch=OFFICIAL_ARCH)
     final_stage_num = len(BOOTSTRAP_MINORS) + 2
     lines.extend([
         f"# Stage {final_stage_num}: Target Go {target_ver} ({prev_label} -> Go {target_ver})",
@@ -212,14 +217,18 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
         f"TARGET_URL=https://go.dev/dl/{target_src['filename']}",
         f"TARGET_SHA256={target_src['sha256']}",
         "",
-        f"# Official Go {target_ver} binary distribution checksum (from {DL_JSON_URL})",
+        f"# Official Go {target_ver} binary distribution checksums (from {DL_JSON_URL})",
         "# Verified offline via `./make.bash -distpack` against our from-scratch build output.",
-        "# (macOS darwin-arm64.tar.gz includes Google's Apple Developer ID code signatures, so",
-        "# unsigned linux-arm64.tar.gz is used for exact bit-for-bit archive SHA256 verification.)",
-        f"TARGET_OFFICIAL_TARBALL={target_bin['filename']}",
-        f"TARGET_OFFICIAL_SHA256={target_bin['sha256']}",
-        "",
+        "# (macOS darwin-*.tar.gz includes Google's Apple Developer ID code signatures, so",
+        "# unsigned linux-*.tar.gz archives are used for exact bit-for-bit archive SHA256 verification.)",
     ])
+    for os_name, arch, label in OFFICIAL_TARGETS:
+        target_bin = find_file(target_rel, kind="archive", os_name=os_name, arch=arch)
+        lines.extend([
+            f"TARGET_OFFICIAL_{label}_TARBALL={target_bin['filename']}",
+            f"TARGET_OFFICIAL_{label}_SHA256={target_bin['sha256']}",
+        ])
+    lines.append("")
 
     return "\n".join(lines)
 

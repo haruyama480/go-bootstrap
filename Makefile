@@ -3,13 +3,52 @@ include versions.env
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
+# Auto-detect host OS/arch (supports macOS and Linux on amd64/arm64)
+UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+
+ifeq ($(UNAME_S),Darwin)
+DETECTED_GOOS := darwin
+else ifeq ($(UNAME_S),Linux)
+DETECTED_GOOS := linux
+else
+$(error Unsupported OS: $(UNAME_S). Only macOS (Darwin) and Linux are supported)
+endif
+
+ifeq ($(UNAME_M),arm64)
+DETECTED_GOARCH := arm64
+else ifeq ($(UNAME_M),aarch64)
+DETECTED_GOARCH := arm64
+else ifeq ($(UNAME_M),x86_64)
+DETECTED_GOARCH := amd64
+else ifeq ($(UNAME_M),amd64)
+DETECTED_GOARCH := amd64
+else
+$(error Unsupported architecture: $(UNAME_M). Only amd64 and arm64 are supported)
+endif
+
+HOST_GOOS ?= $(DETECTED_GOOS)
+HOST_GOARCH ?= $(DETECTED_GOARCH)
+BUILD_ARCH ?= $(HOST_GOARCH)
+
+ifeq ($(BUILD_ARCH),amd64)
+BUILD_BASE_IMAGE := $(LINUX_AMD64_BASE_IMAGE)
+else ifeq ($(BUILD_ARCH),arm64)
+BUILD_BASE_IMAGE := $(LINUX_ARM64_BASE_IMAGE)
+else
+$(error Unsupported BUILD_ARCH: $(BUILD_ARCH). Must be amd64 or arm64)
+endif
+
 NO_CACHE ?= 0
 STAGE ?= stage1
 TARGET ?= latest
 
 DOCKER_BUILD_ARGS := \
-	--build-arg AMD64_BASE_IMAGE=$(AMD64_BASE_IMAGE) \
-	--build-arg ARM64_BASE_IMAGE=$(ARM64_BASE_IMAGE) \
+	--build-arg GCC_AMD64_BASE_IMAGE=$(GCC_AMD64_BASE_IMAGE) \
+	--build-arg BUILD_ARCH=$(BUILD_ARCH) \
+	--build-arg BUILD_BASE_IMAGE=$(BUILD_BASE_IMAGE) \
+	--build-arg HOST_GOOS=$(HOST_GOOS) \
+	--build-arg HOST_GOARCH=$(HOST_GOARCH) \
 	--build-arg GO14_TARBALL=$(GO14_TARBALL) \
 	--build-arg GO14_SHA256=$(GO14_SHA256) \
 	--build-arg GO117_TARBALL=$(GO117_TARBALL) \
@@ -33,8 +72,9 @@ endif
 
 # Helper: run docker buildx (preferred) or fallback to legacy docker build + docker cp
 define docker_export
-	@mkdir -p "$(2)"
-	@if docker buildx version >/dev/null 2>&1; then \
+	@set -euo pipefail; \
+	mkdir -p "$(2)"; \
+	if docker buildx version >/dev/null 2>&1; then \
 		docker buildx build \
 			--network=none \
 			$(DOCKER_CACHE_FLAG) \
@@ -48,7 +88,7 @@ define docker_export
 			echo "[WARN] Legacy docker build does not share stage cache across targets or skip earlier targets."; \
 			echo "[WARN] Install docker-buildx (BuildKit) for fast side-target exports."; \
 		fi; \
-		TAG="go-bootstrap-tmp:$(1)"; \
+		TAG="go-bootstrap-tmp:$(1)-$(BUILD_ARCH)"; \
 		docker build \
 			--network=none \
 			$(DOCKER_CACHE_FLAG) \
@@ -67,7 +107,7 @@ endef
 .PHONY: help update-versions check-versions fetch pull-base bootstrap build build-docker verify all export-logs export-stage export-all-artifacts clean distclean
 
 help:
-	@echo "Current target: Go $(TARGET_VERSION)"
+	@echo "Current target: Go $(TARGET_VERSION) (host=$(HOST_GOOS)/$(HOST_GOARCH), docker=linux/$(BUILD_ARCH))"
 	@echo ""
 	@echo "Targets:"
 	@echo "  make update-versions [TARGET=latest|latest-stable|1.28.0]"
@@ -75,11 +115,11 @@ help:
 	@echo "  make check-versions [TARGET=latest]"
 	@echo "                             Check if versions.env is up to date (no changes)"
 	@echo "  make fetch                 Download and SHA256-verify all Go source archives"
-	@echo "  make pull-base             Pre-pull pinned Docker base images"
+	@echo "  make pull-base             Pre-pull pinned Docker base images for linux/$(BUILD_ARCH)"
 	@echo "  make bootstrap             Build Stage 1..6 in Docker (--network=none) -> out/bootstrap/"
 	@echo "                             (pass NO_CACHE=1 for a full from-scratch rebuild)"
-	@echo "  make build                 Build Go $(TARGET_VERSION) locally on darwin/arm64 (Pass 1)"
-	@echo "  make build-docker          Build Go $(TARGET_VERSION) in Docker (Stage 7, linux/arm64) -> out/docker-target/"
+	@echo "  make build                 Build Go $(TARGET_VERSION) locally on $(HOST_GOOS)/$(HOST_GOARCH) (Pass 1)"
+	@echo "  make build-docker          Build Go $(TARGET_VERSION) in Docker (Stage 7, linux/$(BUILD_ARCH)) -> out/docker-target/"
 	@echo "  make verify                Double-bootstrap Go $(TARGET_VERSION) + verify official distpack SHA256"
 	@echo "  make all                   Run fetch -> bootstrap -> build -> verify"
 	@echo "  make export-logs           Export Stage 1..7 build logs to out/logs/"
@@ -99,20 +139,20 @@ fetch:
 	@./scripts/fetch.sh
 
 pull-base:
-	@docker pull --platform=linux/amd64 $(AMD64_BASE_IMAGE)
-	@docker pull --platform=linux/arm64 $(ARM64_BASE_IMAGE)
+	@docker pull --platform=linux/amd64 $(GCC_AMD64_BASE_IMAGE)
+	@docker pull --platform=linux/$(BUILD_ARCH) $(BUILD_BASE_IMAGE)
 
 bootstrap:
 	$(call docker_export,export-bootstrap,out/bootstrap)
 
 build:
-	@./scripts/verify-local.sh build
+	@HOST_GOOS="$(HOST_GOOS)" HOST_GOARCH="$(HOST_GOARCH)" ./scripts/verify-local.sh build
 
 build-docker:
 	$(call docker_export,export-stage7,out/docker-target)
 
 verify:
-	@./scripts/verify-local.sh verify
+	@HOST_GOOS="$(HOST_GOOS)" HOST_GOARCH="$(HOST_GOARCH)" ./scripts/verify-local.sh verify
 
 all: fetch bootstrap build verify
 
