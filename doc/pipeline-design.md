@@ -17,7 +17,7 @@
 | **途中成果物（`tar.gz`・ログ）の扱い** | ビルド本体のレイヤーには含めず、**ファイル末尾にまとめた Export ターゲット（`FROM scratch`）** として定義し、必要なときだけ `--target` で取り出す |
 | **コンテナ内実行用イメージ** | `stage7-target` からビルドキャッシュ・一時ファイルを除外した `/out/go` を独立したベース（`RUNTIME_BASE_IMAGE`）へコピーし、`ca-certificates`・`git`・`gcc`・`libc6-dev` を入れた **`runtime` ステージ**（`make docker-image`）を提供する |
 | **全体オーケストレーション** | **ミニマルな `Makefile` ＋ 必要最小限のスクリプト**（外部ツール依存なし、Python 3 標準ライブラリのみ） |
-| **バージョン・SHA256 管理（SSOT）** | `versions.env`（KEY=VALUE 形式）を単一の定義源とし、**`scripts/update-versions.py`（`make update-versions`）で `go.dev/dl/` 公式 JSON から自動生成**する |
+| **バージョン・SHA256 管理（lockfile）** | `versions.env`（KEY=VALUE 形式）をビルド時の単一参照ファイル（lockfile）とし、**`scripts/update-versions.py` 内の固定定義（ベースイメージ・Go 1.4・`BOOTSTRAP_MINORS`）と `go.dev/dl/` 公式 JSON から自動生成**する |
 | **汚染防止・オフラインビルド** | ソース取得（`fetch`）とビルドを分離。コンテナビルドは全段 **`RUN --network=none`（かつ `apt-get` ゼロ）**、ローカルビルドは **`PATH` 隔離 + `GOTOOLCHAIN=local` + `GOPROXY=off`** を強制する |
 | **再現性検証** | ローカルでの **ダブルブートストラップ一致検証（Check 1）** に加え、**`make.bash -distpack` による Go 公式配布バイナリ SHA256 完全一致検証（Check 2）** をオフラインで実施する |
 
@@ -27,7 +27,7 @@
 
 ```text
 go-bootstrap/
-├── versions.env              # SSOT（make update-versions で自動生成）
+├── versions.env              # ビルド時参照用の lockfile（make update-versions で自動生成）
 ├── Dockerfile                # BuildKit 必須マルチステージ (Stage 1..7 + runtime + Export Targets)
 ├── Makefile                  # ホスト OS/Arch 自動判定＋操作インターフェース
 ├── scripts/
@@ -104,9 +104,9 @@ flowchart LR
 
 ---
 
-## 4. SSOT（`versions.env`）と自動生成
+## 4. `versions.env`（lockfile）と自動生成
 
-`versions.env` は `Makefile`（`include`）と `bash`（`source`）の双方から外部ツールなしで直接読める `KEY=VALUE` 形式とし、**`scripts/update-versions.py` により `https://go.dev/dl/?mode=json&include=all` から決定論的に自動生成**する。
+`versions.env` は `Makefile`（`include`）と `bash`（`source`）の双方から外部ツールなしで直接読める `KEY=VALUE` 形式のビルド時参照用 lockfile とし、**`scripts/update-versions.py` 内の固定定義（ベースイメージダイジェスト・Go 1.4・`BOOTSTRAP_MINORS`）と `https://go.dev/dl/?mode=json&include=all` から決定論的に自動生成**する。
 
 - **固定ベースイメージ**: `GCC_AMD64_BASE_IMAGE`, `BUILD_AMD64_BASE_IMAGE`, `BUILD_ARM64_BASE_IMAGE`, `RUNTIME_AMD64_BASE_IMAGE`, `RUNTIME_ARM64_BASE_IMAGE`
 - **ステージ一覧**: `STAGES=GO14,GO117,GO120,GO122,GO124,GO126,TARGET`（`scripts/fetch.sh` がカンマ分割して動的ループするため、将来 Stage が増えても `fetch.sh` は編集不要）
