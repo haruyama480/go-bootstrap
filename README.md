@@ -1,6 +1,6 @@
 # go-bootstrap-from-c
 
-最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、公式配布アーカイブとのビット完全一致まで Docker 内で再現的に検証するためのリポジトリです。**Apple Silicon macOS / Linux（`arm64` / `amd64`）** に対応しています。
+最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、公式配布アーカイブとのビット完全一致まで Docker 内で再現的に検証するためのリポジトリです。**macOS / Linux（`arm64` / `amd64`）** に対応しています。
 
 ## 対応プラットフォームと実行方式
 
@@ -74,12 +74,9 @@ make all
 
 ### コンテナ内の Go を使う
 
-`make docker-image` で、ビルドした Go を使うための実行イメージ（`runtime` ステージ）をビルドできます。
+`make docker-image` でビルドした実行イメージ（`go-bootstrap-from-c:<TARGET_VERSION>`）を使って、コンテナ内で Go を実行できます。
 
 ```bash
-# 実行イメージ（go-bootstrap-from-c:<TARGET_VERSION>）をビルド
-make docker-image
-
 # コンテナ内の Go を実行
 docker run --rm go-bootstrap-from-c:1.28rc1 go version
 

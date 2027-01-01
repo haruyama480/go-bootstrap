@@ -16,7 +16,7 @@
 | **ビルド＆検証（Stage 1〜7 + `verify`）** | **Docker BuildKit (`docker buildx`) 前提**のマルチステージ `Dockerfile`。全段 `RUN --network=none`（かつ `apt-get` ゼロ）でオフライン実行し、`--output type=local`・DAG 遅延評価・ターゲット横断キャッシュを利用する |
 | **再現性検証（`verify` ステージ）** | Docker 内の完全隔離環境で **ダブルブートストラップ一致検証（Check 1）** と **`make.bash -distpack` による Go 公式配布バイナリ SHA256 完全一致検証（Check 2）** を連続実行し、`out/verify/verify-report.txt` を出力する |
 | **途中成果物（`tar.gz`・ログ）の扱い** | ビルド本体のレイヤーには含めず、**ファイル末尾にまとめた Export ターゲット（`FROM scratch`）** として定義し、必要なときだけ `--target` で取り出す |
-| **コンテナ内実行用イメージ** | `stage7-target` からビルドキャッシュ・一時ファイルを除外した `/out/go` を独立したベース（`RUNTIME_BASE_IMAGE`）へコピーし、`ca-certificates`・`git`・`gcc`・`libc6-dev` を入れた **`runtime` ステージ**（`make docker-image`）を提供する |
+| **コンテナ内実行用イメージ** | `stage7-target` からビルドキャッシュ・一時ファイルを除外した `/out/go` を独立したベース（`RUNTIME_BASE_IMAGE`）へコピーし、通常の Go 開発に必要な最小パッケージを追加した **`runtime` ステージ**（`make docker-image`）を提供する |
 | **全体オーケストレーション** | **ミニマルな `Makefile` ＋ 必要最小限のスクリプト**（外部ツール依存なし、Python 3 標準ライブラリのみ） |
 | **バージョン・SHA256 管理（lockfile）** | `versions.env`（KEY=VALUE 形式）をビルド時の単一参照ファイル（lockfile）とし、**`scripts/update-versions.py` 内の固定定義（ベースイメージ・Go 1.4・`BOOTSTRAP_MINORS`）と `go.dev/dl/` 公式 JSON から自動生成**する |
 
@@ -84,7 +84,7 @@ flowchart LR
 ### 3.2 設計上の重要ポイント
 
 1. **`BUILD_ARCH` 単一パラメータ化と一直線のステージ構造**
-   - プラットフォーム引数は `BUILD_ARCH`（`amd64` / `arm64`）のみ。ホスト OS 差異（`HOST_GOOS` / `HOST_GOARCH`）を一切持ち込まない。
+   - プラットフォーム引数は `BUILD_ARCH`（`amd64` / `arm64`）のみで、ホスト OS に依存する分岐を持たない。
    - `amd64` ホストでは Stage 1〜7・`verify` すべてを `linux/amd64` ネイティブで実行（エミュレーションゼロ）。
    - `arm64` ホスト（Apple Silicon / Linux `arm64`）では Stage 1〜2 のみ `linux/amd64`、Stage 3 以降はすべて `linux/arm64` ネイティブで実行。
    - **Stage 2〜7 はすべて `./make.bash` ベースの同一パターンで記述を統一** しており、唯一のクロス境界である Stage 2 のみ後段 `stage2-bootstrap` で `linux/${BUILD_ARCH}` 向け `bin/` へ昇格する。
@@ -93,7 +93,7 @@ flowchart LR
 3. **実行イメージ（`runtime` ステージ）の分離とベース独立化**
    - ビルドステージ（`stage7-target`）は前段の `COPY /bootstrap` や `COPY src.tar.gz` が下位レイヤーに残るため肥大化する。
    - `stage7-target` 末尾で `pkg/bootstrap`・`pkg/obj`・`src/cmd/dist/dist`・`VERSION.cache`・`/root/.cache` を削除し、かつ `CGO_ENABLED` を未設定のまま `./make.bash` することで、実行環境の C コンパイラ有無に応じて `CGO_ENABLED` が自動決定される公式 Go と同じ挙動にしている。
-   - `runtime` ステージはビルド用ベース（`BUILD_*_BASE_IMAGE`）と明確に分離した `RUNTIME_*_BASE_IMAGE` を使い、`ca-certificates`・`git`・`gcc`・`libc6-dev`（`--no-install-recommends`）を導入して外部モジュール・VCS スタンピング・`cgo`・`go test -race` がそのまま動作する実用イメージとしている。
+   - `runtime` ステージはビルド用ベース（`BUILD_*_BASE_IMAGE`）と明確に分離した `RUNTIME_*_BASE_IMAGE` を使い、通常の Go ビルド・テスト（外部モジュール・VCS・`cgo`・`-race` 等）がそのまま動く実用イメージとしている（導入パッケージの詳細は `Dockerfile` を参照）。
 4. **ベースイメージの固定と完全オフライン範囲**
    - Stage 1〜2: `gcc:8.5` (`linux/amd64`, `@sha256:...` 固定) — C コンパイラ・`bash`・`tar`・`sha256sum` 同梱。
    - Stage 3〜7・`verify` (`BUILD_*_BASE_IMAGE`): `debian:bookworm-slim` (`linux/amd64` / `linux/arm64`, `@sha256:...` 固定) — パッケージ導入ゼロ・全 `RUN --network=none` で Go ツールチェーン本体の完全オフラインビルド＆検証を保証。
