@@ -139,6 +139,5 @@ make verify BUILD_ARCH=amd64
 ## ドキュメント
 
 - [doc/bootstrap-requirements.md](doc/bootstrap-requirements.md) — Go 1.0〜1.28 の必須コンパイラ一覧・ローリングポリシー調査
-- [doc/architecture-decision.md](doc/architecture-decision.md) — Docker BuildKit 完全完結構成の選定（ADR）
-- [doc/pipeline-design.md](doc/pipeline-design.md) — BuildKit DAG・`verify` / `runtime` ステージ・`versions.env`・`Makefile` のパイプライン管理設計
+- [doc/design.md](doc/design.md) — アーキテクチャ選定（ADR）・BuildKit パイプライン・`versions.env`・2 段階検証設計
 - [doc/upgrade-guide.md](doc/upgrade-guide.md) — 新しい Go バージョン追加時のアップデート手順（自動更新・ブートストラップ段追加・ベースイメージ更新）
