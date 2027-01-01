@@ -145,6 +145,7 @@ flowchart LR
 1. **トラップ付きクリーン `PATH` 構築**: `PATH` を `/usr/bin:/bin:/usr/sbin:/sbin` に絞ったうえで、先頭に一時ディレクトリ（`mktemp -d`、`trap ... EXIT` で自動削除）のダミー `go` / `gofmt`（実行されると即エラー終了するトラップ）を配置する（`build_official_distpack` の `env -i` 内も同様に統一）。これにより Debian/Ubuntu 等の `/usr/bin/go` が存在する Linux 環境でも実行できつつ、万が一ビルド中に素の `go` が呼ばれた場合は即座に検知・失敗させられる。
 2. **自動ダウンロードの完全禁止**: `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOSUMDB=off` を強制する。
 3. **同一作業パスでのビルド**: Pass 1・Pass 2 ともに固定パス `out/stage7-work/go` でビルドしてから退避し、パス差異によるバイナリ差分を排除する。
+4. **ホスト C コンパイラ非依存のための `CGO_ENABLED=0`（Docker Stage 7 / `distpack` との意図的な非対称性）**: ローカル環境には `/usr/bin/cc` が存在するため、`CGO_ENABLED` 未設定でネイティブビルドするとホストの C コンパイラへ依存してしまう。そのためローカル Pass 1・Pass 2 は意図的に `CGO_ENABLED=0` でビルドしている（結果として `out/go<VERSION>-pass2/bin/go` はデフォルト `CGO_ENABLED=0` となるため、手元で cgo ビルドに使う場合は `CGO_ENABLED=1` を明示する。一方、C コンパイラを含まない `BUILD_BASE_IMAGE` でビルドする Docker `stage7-target` および `distpack` は公式 Go と同じく `CGO_ENABLED` 未設定でビルドしている）。
 
 ### 6.2 2 段階の再現性チェック（`make verify`）
 1. **Check 1: ローカルダブルブートストラップ一致検証**

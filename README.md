@@ -116,7 +116,7 @@ make export-all-artifacts
 
 `make verify` は以下 2 つの再現性チェックを実行し、結果を `out/verify-report.txt` に出力します。
 
-1. **ローカルダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/${HOST_GOOS}_${HOST_GOARCH}/*` の SHA256 がビット単位で完全一致することを確認。
+1. **ローカルダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/${HOST_GOOS}_${HOST_GOARCH}/*` の SHA256 がビット単位で完全一致することを確認。*(ローカル Pass 1/2 はホストの C コンパイラへ依存しないよう意図的に `CGO_ENABLED=0` でビルドしているため、`out/go<VERSION>-pass2/bin/go` を直接 cgo ビルドに使う場合は `CGO_ENABLED=1` を明示してください。`out/distpack/` および `make docker-image` 版は公式 Go と同じく実行環境に応じて自動判定されます。)*
 2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `linux-${HOST_GOARCH}.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-*.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-${HOST_GOARCH}.tar.gz` を使用）。
 
 ### ローカルに残るイメージとサイズ（`linux/arm64` 実測）

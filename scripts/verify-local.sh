@@ -69,6 +69,12 @@ esac
 export GOTOOLCHAIN=local
 export GOPROXY=off
 export GOSUMDB=off
+# Intentionally disable cgo during local Pass 1 / Pass 2 builds so native
+# self-hosting verification does not depend on the host's C compiler (/usr/bin/cc).
+# Note: this bakes default CGO_ENABLED=0 into out/go<VERSION>-pass{1,2}/bin/go
+# (pass CGO_ENABLED=1 explicitly if invoking them for cgo builds). In contrast,
+# build_official_distpack below (and Docker stage7-target) leaves CGO_ENABLED unset
+# to match official Go distributions.
 export CGO_ENABLED=0
 export TZ=UTC
 export LC_ALL=C
