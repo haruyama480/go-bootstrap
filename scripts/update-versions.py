@@ -149,7 +149,8 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
     if target_parsed is None:
         raise RuntimeError(f"Unsupported version format: {target_ver_full}")
 
-    req_minor = required_bootstrap_minor(target_parsed[0])
+    target_minor = target_parsed[0]
+    req_minor = required_bootstrap_minor(target_minor)
     max_boot_minor = max(BOOTSTRAP_MINORS)
     if req_minor > max_boot_minor:
         raise RuntimeError(
@@ -157,6 +158,13 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
             f"but the current Dockerfile chain only bootstraps up to Go 1.{max_boot_minor}.\n"
             f"Add a Go 1.{req_minor} bootstrap stage to Dockerfile / Makefile / "
             f"scripts/update-versions.py (see doc/upgrade-guide.md)."
+        )
+    if target_minor <= max_boot_minor:
+        raise RuntimeError(
+            f"{target_ver_full} is not newer than the final bootstrap stage Go 1.{max_boot_minor} "
+            f"(BOOTSTRAP_MINORS={BOOTSTRAP_MINORS}).\n"
+            f"This pipeline targets Go 1.{max_boot_minor + 1} or newer; to build an older version, "
+            f"adjust BOOTSTRAP_MINORS and Dockerfile stages accordingly."
         )
 
     lines = [

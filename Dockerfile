@@ -62,8 +62,7 @@ RUN --network=none mkdir -p /out && \
     tar -xzf /tmp/src.tar.gz -C /out && \
     rm -f /tmp/src.tar.gz && \
     (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap GOOS=linux GOARCH=${BUILD_ARCH} ./make.bash) 2>&1 | tee /out/build.log && \
-    /out/go/bin/go version && \
-    rm -rf /bootstrap
+    rm -rf /bootstrap /root/.cache
 
 # Promote linux/${BUILD_ARCH} Go 1.17.x bootstrap tree for native Stage 3+
 FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS stage2-bootstrap
@@ -97,7 +96,7 @@ RUN --network=none mkdir -p /out && \
     rm -f /tmp/src.tar.gz && \
     (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /out/build.log && \
     /out/go/bin/go version && \
-    rm -rf /bootstrap
+    rm -rf /bootstrap /out/go/pkg/bootstrap /out/go/pkg/obj /out/go/src/cmd/dist/dist /out/go/VERSION.cache /root/.cache
 
 # =============================================================================
 # Stage 4: Go 1.20.x -> Go 1.22.x (native linux/${BUILD_ARCH})
@@ -116,7 +115,7 @@ RUN --network=none mkdir -p /out && \
     rm -f /tmp/src.tar.gz && \
     (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /out/build.log && \
     /out/go/bin/go version && \
-    rm -rf /bootstrap
+    rm -rf /bootstrap /out/go/pkg/bootstrap /out/go/pkg/obj /out/go/src/cmd/dist/dist /out/go/VERSION.cache /root/.cache
 
 # =============================================================================
 # Stage 5: Go 1.22.x -> Go 1.24.x (native linux/${BUILD_ARCH})
@@ -135,7 +134,7 @@ RUN --network=none mkdir -p /out && \
     rm -f /tmp/src.tar.gz && \
     (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /out/build.log && \
     /out/go/bin/go version && \
-    rm -rf /bootstrap
+    rm -rf /bootstrap /out/go/pkg/bootstrap /out/go/pkg/obj /out/go/src/cmd/dist/dist /out/go/VERSION.cache /root/.cache
 
 # =============================================================================
 # Stage 6: Go 1.24.x -> Go 1.26.x (native linux/${BUILD_ARCH})
@@ -154,7 +153,7 @@ RUN --network=none mkdir -p /out && \
     rm -f /tmp/src.tar.gz && \
     (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /out/build.log && \
     /out/go/bin/go version && \
-    rm -rf /bootstrap
+    rm -rf /bootstrap /out/go/pkg/bootstrap /out/go/pkg/obj /out/go/src/cmd/dist/dist /out/go/VERSION.cache /root/.cache
 
 # =============================================================================
 # Stage 7: Go 1.26.x -> Target Go (native linux/${BUILD_ARCH}, Pass 1)
