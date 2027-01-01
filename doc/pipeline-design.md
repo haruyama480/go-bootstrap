@@ -37,7 +37,8 @@ go-bootstrap/
 ├── doc/
 │   ├── bootstrap-requirements.md
 │   ├── architecture-decision.md
-│   └── pipeline-design.md    # 本ドキュメント
+│   ├── pipeline-design.md    # 本ドキュメント
+│   └── upgrade-guide.md      # 新しい Go バージョン追加時のアップデート手順
 ├── cache/
 │   └── src/                  # (.gitignore) 取得・SHA256 検証済みのソース tarball
 └── out/                      # (.gitignore) bootstrap / target / distpack / logs / artifacts / verify-report.txt

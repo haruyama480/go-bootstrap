@@ -30,7 +30,7 @@ GO14 = {
 
 # Intermediate bootstrap minor lines wired in Dockerfile (Stage 2..N-1).
 # When adding a new bootstrap stage (e.g. Go 1.28 for Go 1.30), append 28 here
-# and update Dockerfile / Makefile per README.md.
+# and update Dockerfile / Makefile per doc/upgrade-guide.md.
 BOOTSTRAP_MINORS = [17, 20, 22, 24, 26]
 
 # Unsigned official binary archives used for offline bit-for-bit distpack SHA256 verification.
@@ -153,7 +153,7 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
             f"{target_ver_full} requires Go 1.{req_minor} for bootstrap, "
             f"but the current Dockerfile chain only bootstraps up to Go 1.{max_boot_minor}.\n"
             f"Add a Go 1.{req_minor} bootstrap stage to Dockerfile / Makefile / "
-            f"scripts/update-versions.py (see README.md)."
+            f"scripts/update-versions.py (see doc/upgrade-guide.md)."
         )
 
     lines = [
