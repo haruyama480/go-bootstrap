@@ -52,7 +52,7 @@ Go 1.16 以降は `darwin/arm64` 対応だが、最新の macOS（macOS 15 以�
 
 ### 2.4 `make.bash` によるクロスブートストラップと後段昇格の統一
 - `linux/amd64` 上の Go 1.4 から `GOOS=linux GOARCH=${BUILD_ARCH} ./make.bash` を実行し、後段ステージ（`stage2-bootstrap`）でターゲット向け `bin/` へ昇格すれば、**Stage 2（Go 1.17.x）で直ちにホストと同アーキテクチャの `linux/${BUILD_ARCH}` ネイティブ実行へ移行**できる。
-- 同様に、Stage 6（Go 1.26.x、`LC_UUID` 対応済み）で `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash` を実行し、対称な後段ステージ（`pack-host-bootstrap`）で昇格・パッケージングすることで、Stage 2〜7 のビルド記述を `./make.bash` で統一しつつ、`bzip2` 非同梱の `debian:bookworm-slim` でもそのまま動作する。
+- 同様に、ローカル Stage 7 向けのホスト別ブートストラップは `stage5-go124` から分岐した `pack-host-bootstrap` ステージで `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash` を実行し、ターゲット向け `bin/` 昇格・パッケージングを行う。Docker 向け本線（`stage6-go126` → `stage7-target`）から分離することで、`make docker-image` / `make build-docker` 時に不要なクロスビルドを走らせずキャッシュも共有でき、`bzip2` 非同梱の `debian:bookworm-slim` でもそのまま動作する。
 
 ---
 
@@ -95,9 +95,9 @@ flowchart TD
         C --> D["Stage 3: Go 1.20.x"]
         D --> E["Stage 4: Go 1.22.x"]
         E --> F["Stage 5: Go 1.24.x"]
-        F --> G["Stage 6: Go 1.26.x<br/>(GOOS=HOST_GOOS GOARCH=HOST_GOARCH)"]
-        G --> H["pack-host-bootstrap<br/>(go-HOST_GOOS-HOST_GOARCH-bootstrap.tar.gz)"]
-        G -.->|"make build-docker / docker-image"| K["Stage 7 (Docker): Target Go<br/>(linux/BUILD_ARCH)"]
+        F -->|"make bootstrap<br/>(GOOS=HOST_GOOS GOARCH=HOST_GOARCH)"| H["pack-host-bootstrap<br/>(go-HOST_GOOS-HOST_GOARCH-bootstrap.tar.gz)"]
+        F -.->|"make build-docker / docker-image"| G["Stage 6: Go 1.26.x<br/>(linux/BUILD_ARCH)"]
+        G -.-> K["Stage 7 (Docker): Target Go<br/>(linux/BUILD_ARCH)"]
         K -.->|"make docker-image"| R["runtime: 軽量実行イメージ<br/>(/usr/local/go のみ・キャッシュなし)"]
     end
 

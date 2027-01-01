@@ -61,13 +61,13 @@ flowchart LR
         S3["stage3-go120<br/>(linux/BUILD_ARCH)"]
         S4["stage4-go122<br/>(linux/BUILD_ARCH)"]
         S5["stage5-go124<br/>(linux/BUILD_ARCH)"]
-        S6["stage6-go126<br/>(linux/BUILD_ARCH + HOST target)"]
+        S6["stage6-go126<br/>(linux/BUILD_ARCH)"]
         PB["pack-host-bootstrap<br/>(go-HOST_GOOS-HOST_GOARCH-bootstrap.tar.gz)"]
         S7["stage7-target<br/>(Docker linux/BUILD_ARCH)"]
         RT["runtime<br/>(make docker-image / 軽量実行イメージ)"]
-        S1 -->|"/out/go のみ"| S2 -->|"/out/go"| S2B -->|"/out/go"| S3 -->|"/out/go のみ"| S4 -->|"/out/go のみ"| S5 -->|"/out/go のみ"| S6
-        S6 -->|"/out/go"| PB
-        S6 -.->|"/out/go のみ"| S7 -->|"/out/go のみ"| RT
+        S1 -->|"/out/go のみ"| S2 -->|"/out/go"| S2B -->|"/out/go"| S3 -->|"/out/go のみ"| S4 -->|"/out/go のみ"| S5
+        S5 -->|"/out/go のみ"| PB
+        S5 -.->|"/out/go のみ"| S6 -.->|"/out/go のみ"| S7 -->|"/out/go のみ"| RT
     end
 
     subgraph Export["Export ターゲット（Dockerfile 下段 / --target 指定時のみ実行）"]
@@ -88,7 +88,7 @@ flowchart LR
    - `BUILD_ARCH`（`amd64` / `arm64`）、`BUILD_BASE_IMAGE`、`HOST_GOOS`（`darwin` / `linux`）、`HOST_GOARCH` を `ARG` として受け取る。
    - `linux/amd64` ホストでは Stage 1〜7 すべてを `linux/amd64` ネイティブで実行（エミュレーションゼロ）。
    - `arm64` ホスト（Apple Silicon / Linux `arm64`）では Stage 1〜2 のみ `linux/amd64`、Stage 3 以降は `linux/arm64` ネイティブで実行。
-   - **Stage 2〜7 はすべて `./make.bash` ベースの同一パターンで記述を統一** しており、クロス境界である Stage 2（`stage2-bootstrap`）と Stage 6（`pack-host-bootstrap`）も対称な後段ステージでターゲット向け `bin/` 昇格と `pkg/bootstrap`・`pkg/obj` の削除を行う。
+   - **Stage 2〜7 はすべて `./make.bash` ベースの同一パターンで記述を統一** している。`stage6-go126` は純粋な `linux/${BUILD_ARCH}` ネイティブビルドに保ち、ローカル Stage 7 向けのホスト別クロスビルドは `stage5-go124` から分岐した `pack-host-bootstrap` ステージに分離することで、`make docker-image` / `make build-docker` 実行時に不要な `darwin` クロスビルドが走らず `HOST_GOOS` / `HOST_GOARCH` によるキャッシュ汚染も防いでいる。
 2. **Stage 2 の Rosetta 2 / QEMU 安定化**
    - `arm64` ホスト上で `linux/amd64` トランスレーション／エミュレーション実行する Go 1.17 では、非同期プリエンプション（`SIGURG`）に起因する間欠的な SIGSEGV が発生し得るため、`stage2-go117` の `ENV` に **`GODEBUG=asyncpreemptoff=1`** を設定している。
 3. **実行イメージ（`runtime` ステージ）の分離とベース独立化**

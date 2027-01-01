@@ -137,13 +137,11 @@ RUN --network=none mkdir -p /out && \
     rm -rf /bootstrap
 
 # =============================================================================
-# Stage 6: Go 1.24.x -> Go 1.26.x (native linux/${BUILD_ARCH} + host target)
+# Stage 6: Go 1.24.x -> Go 1.26.x (native linux/${BUILD_ARCH})
 # =============================================================================
 FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS stage6-go126
 ARG GO126_TARBALL
 ARG GO126_SHA256
-ARG HOST_GOOS
-ARG HOST_GOARCH
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
 
@@ -153,28 +151,37 @@ RUN --network=none mkdir -p /out && \
     echo "${GO126_SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
     tar -xzf /tmp/src.tar.gz -C /out && \
     rm -f /tmp/src.tar.gz && \
-    (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash) 2>&1 | tee /out/build.log && \
+    (cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /out/build.log && \
     /out/go/bin/go version && \
     rm -rf /bootstrap
 
-# Promote and package ${HOST_GOOS}/${HOST_GOARCH} Go 1.26.x bootstrap tarball for local Stage 7
+# Host bootstrap branch: Go 1.24.x -> ${HOST_GOOS}/${HOST_GOARCH} Go 1.26.x tarball for local Stage 7.
+# Branched from stage5-go124 so stage6-go126 stays pure linux/${BUILD_ARCH} and independent of HOST_GOOS/HOST_GOARCH.
 FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS pack-host-bootstrap
+ARG GO126_TARBALL
+ARG GO126_SHA256
 ARG BUILD_ARCH
 ARG HOST_GOOS
 ARG HOST_GOARCH
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
 
-COPY --from=stage6-go126 /out/go /work/go-bootstrap
-RUN --network=none mkdir -p /out && \
+COPY --from=stage5-go124 /out/go /bootstrap
+COPY cache/src/${GO126_TARBALL} /tmp/src.tar.gz
+RUN --network=none mkdir -p /work /out && \
+    echo "${GO126_SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
     NAME="go-${HOST_GOOS}-${HOST_GOARCH}-bootstrap" && \
-    mv /work/go-bootstrap "/work/${NAME}" && \
+    tar -xzf /tmp/src.tar.gz -C /work && \
+    rm -f /tmp/src.tar.gz && \
+    mv /work/go "/work/${NAME}" && \
+    (cd "/work/${NAME}/src" && GOROOT_BOOTSTRAP=/bootstrap GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash) && \
     if [ "${HOST_GOOS}" != "linux" ] || [ "${HOST_GOARCH}" != "${BUILD_ARCH}" ]; then \
       rm -rf "/work/${NAME}/bin/go" "/work/${NAME}/bin/gofmt"; \
       mv "/work/${NAME}/bin/${HOST_GOOS}_${HOST_GOARCH}/"* "/work/${NAME}/bin/"; \
       rmdir "/work/${NAME}/bin/${HOST_GOOS}_${HOST_GOARCH}"; \
       rm -rf "/work/${NAME}/pkg/linux_${BUILD_ARCH}" "/work/${NAME}/pkg/tool/linux_${BUILD_ARCH}"; \
     fi && \
-    rm -rf "/work/${NAME}/pkg/bootstrap" "/work/${NAME}/pkg/obj" && \
+    rm -rf "/work/${NAME}/pkg/bootstrap" "/work/${NAME}/pkg/obj" /bootstrap && \
     tar -C /work -czf "/out/${NAME}.tar.gz" "${NAME}" && \
     rm -rf /work
 

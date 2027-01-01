@@ -41,8 +41,8 @@ make all
    - `BOOTSTRAP_MINORS` の末尾に新しいブートストラップ系列を追加します（例: Go 1.30 対応時は `[17, 20, 22, 24, 26, 28]`）。
 2. **`Dockerfile`**
    - 先頭のグローバル `ARG` に新段の `GO128_TARBALL` / `GO128_SHA256` を追加。
-   - 旧最終ブートストラップ段（`stage6-go126`）の `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH}` を外し、Stage 3〜5 と同じ純粋な `linux/${BUILD_ARCH}` ビルドに変更。
-   - 新しい最終ブートストラップ段（`stage7-go128`：`GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash`）を追加し、`pack-host-bootstrap` の `COPY --from` を `stage7-go128` に変更。
+   - 新しいブートストラップ段（`stage7-go128`）を `stage3-go120`〜`stage6-go126` と同じ純粋な `linux/${BUILD_ARCH}` ビルドで追加（`stage6-go126` の書き換えは不要）。
+   - `pack-host-bootstrap` の `COPY --from` を `stage6-go126` に、使用 tarball / SHA256 を `GO128_TARBALL` / `GO128_SHA256` に更新。
    - Docker 版最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）・`runtime` の参照先を `stage8-target` へ更新し、下部の `archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-all-artifacts` を更新。
 3. **`Makefile`**
    - `DOCKER_BUILD_ARGS` に `--build-arg GO128_TARBALL=$(GO128_TARBALL)` / `GO128_SHA256=$(GO128_SHA256)` を追加。
