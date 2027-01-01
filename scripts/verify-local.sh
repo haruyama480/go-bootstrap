@@ -7,10 +7,27 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT_DIR}/versions.env"
 
 # --- Host contamination guard ---
-# Restrict PATH to base OS tools only and verify no host `go` binary is reachable.
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
-if command -v go >/dev/null 2>&1; then
-  echo "[ERROR] Host 'go' binary is still reachable in PATH: $(command -v go)" >&2
+# Restrict PATH to base OS tools only and prepend trap shims for `go`/`gofmt`.
+# This allows running on Linux hosts where distribution packages install /usr/bin/go,
+# while still failing immediately if any build step invokes a host Go binary via PATH.
+BASE_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="${BASE_PATH}"
+TRAP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TRAP_DIR}"' EXIT
+
+for bin in go gofmt; do
+  cat > "${TRAP_DIR}/${bin}" <<EOF
+#!/bin/sh
+echo "[ERROR] Unexpected invocation of host '${bin}' via PATH during local bootstrap verification." >&2
+exit 1
+EOF
+  chmod +x "${TRAP_DIR}/${bin}"
+done
+
+CLEAN_PATH="${TRAP_DIR}:${BASE_PATH}"
+export PATH="${CLEAN_PATH}"
+if [[ "$(command -v go)" != "${TRAP_DIR}/go" ]]; then
+  echo "[ERROR] Host 'go' trap is not active in PATH (resolved: $(command -v go))" >&2
   exit 1
 fi
 
@@ -139,7 +156,7 @@ build_official_distpack() {
   (
     cd "${DISTPACK_WORK_DIR}/go/src"
     env -i \
-      PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+      PATH="${CLEAN_PATH}" \
       HOME="/tmp" \
       GOTOOLCHAIN=local \
       GOPROXY=off \

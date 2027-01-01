@@ -142,7 +142,7 @@ flowchart LR
 `scripts/verify-local.sh` は以下の手順でローカル検証を行う。
 
 ### 6.1 汚染防止
-1. **クリーンな `PATH` 構築**: `PATH="/usr/bin:/bin:/usr/sbin:/sbin"` に限定し、`command -v go` が空であることを事前アサートしてホストの既存 Go 混入を防止する。
+1. **トラップ付きクリーン `PATH` 構築**: `PATH` を `/usr/bin:/bin:/usr/sbin:/sbin` に絞ったうえで、先頭に一時ディレクトリ（`mktemp -d`、`trap ... EXIT` で自動削除）のダミー `go` / `gofmt`（実行されると即エラー終了するトラップ）を配置する（`build_official_distpack` の `env -i` 内も同様に統一）。これにより Debian/Ubuntu 等の `/usr/bin/go` が存在する Linux 環境でも実行できつつ、万が一ビルド中に素の `go` が呼ばれた場合は即座に検知・失敗させられる。
 2. **自動ダウンロードの完全禁止**: `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOSUMDB=off` を強制する。
 3. **同一作業パスでのビルド**: Pass 1・Pass 2 ともに固定パス `out/stage7-work/go` でビルドしてから退避し、パス差異によるバイナリ差分を排除する。
 

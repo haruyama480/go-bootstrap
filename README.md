@@ -27,7 +27,7 @@
 
 - 全ソースアーカイブおよび公式バイナリチェックサムは `versions.env` でピン留めし、`scripts/update-versions.py` で自動生成できます。
 - Docker ビルド（Stage 1〜7）は **Docker BuildKit (`docker buildx`)** 前提で、全 `RUN` に `--network=none`（かつ `apt-get` ゼロ）を強制します。
-- ローカル検証（Stage 7）は `PATH` からホストの既存 `go` を除外し、`GOTOOLCHAIN=local`・`GOPROXY=off`・`CGO_ENABLED=0` を強制して汚染を防ぎます。
+- ローカル検証（Stage 7）は `PATH` 先頭にトラップ用 `go` / `gofmt` を配置してホスト既存 Go の混入を遮断し（`/usr/bin/go` がある Linux 環境でも動作）、`GOTOOLCHAIN=local`・`GOPROXY=off`・`CGO_ENABLED=0` を強制します。
 
 ### 信頼境界（Trust Anchor）
 

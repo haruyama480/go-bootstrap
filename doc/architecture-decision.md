@@ -115,7 +115,7 @@ flowchart TD
    - `scripts/update-versions.py`（`make update-versions`）が `https://go.dev/dl/?mode=json&include=all` から公式チェックサムを取得し、`versions.env` を自動生成する。
 2. **ビルド環境の固定と汚染防止**
    - Docker ベースイメージはプラットフォーム別 `@sha256:...` ダイジェストで固定し、全段 `--network=none`（`apt-get` ゼロ）で実行する。
-   - ローカル検証では `PATH` からホストの既存 Go を除外し、`GOTOOLCHAIN=local`, `GOPROXY=off`, `GOSUMDB=off`, `TZ=UTC`, `LC_ALL=C` を強制する。
+   - ローカル検証では `PATH` を最小限に絞ったうえで先頭にトラップ用 `go` / `gofmt`（呼ばれたら即エラー終了）を配置してホストの既存 Go 混入を遮断し、`GOTOOLCHAIN=local`, `GOPROXY=off`, `GOSUMDB=off`, `TZ=UTC`, `LC_ALL=C` を強制する。
 3. **成果物の 2 段階検証（`make verify`）**
    - **Check 1（ダブルブートストラップ一致検証）**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された全ツールチェーンバイナリの SHA256 完全一致を確認する。
    - **Check 2（公式配布バイナリ SHA256 一致検証）**: Pass 2 のツールチェーンで `make.bash -distpack` を実行し、生成された `linux-${HOST_GOARCH}.tar.gz` および `.src.tar.gz` の SHA256 が `go.dev/dl/` の公式値とビット単位で一致することをオフラインで検証する（[Perfectly Reproducible, Verified Go Toolchains](https://go.dev/blog/rebuild)）。
