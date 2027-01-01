@@ -7,8 +7,6 @@ ARG GCC_AMD64_BASE_IMAGE=gcc:8.5
 ARG BUILD_ARCH=arm64
 ARG BUILD_BASE_IMAGE=debian:bookworm-slim
 ARG RUNTIME_BASE_IMAGE=debian:bookworm-slim
-ARG HOST_GOOS=darwin
-ARG HOST_GOARCH=arm64
 
 ARG GO14_TARBALL
 ARG GO14_SHA256
@@ -22,8 +20,11 @@ ARG GO124_TARBALL
 ARG GO124_SHA256
 ARG GO126_TARBALL
 ARG GO126_SHA256
+ARG TARGET_VERSION
 ARG TARGET_TARBALL
 ARG TARGET_SHA256
+ARG TARGET_OFFICIAL_TARBALL
+ARG TARGET_OFFICIAL_SHA256
 
 # =============================================================================
 # Stage 1: C compiler -> Go 1.4 (linux/amd64)
@@ -155,38 +156,8 @@ RUN --network=none mkdir -p /out && \
     /out/go/bin/go version && \
     rm -rf /bootstrap
 
-# Host bootstrap branch: Go 1.24.x -> ${HOST_GOOS}/${HOST_GOARCH} Go 1.26.x tarball for local Stage 7.
-# Branched from stage5-go124 so stage6-go126 stays pure linux/${BUILD_ARCH} and independent of HOST_GOOS/HOST_GOARCH.
-FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS pack-host-bootstrap
-ARG GO126_TARBALL
-ARG GO126_SHA256
-ARG BUILD_ARCH
-ARG HOST_GOOS
-ARG HOST_GOARCH
-SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
-
-COPY --from=stage5-go124 /out/go /bootstrap
-COPY cache/src/${GO126_TARBALL} /tmp/src.tar.gz
-RUN --network=none mkdir -p /work /out && \
-    echo "${GO126_SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
-    NAME="go-${HOST_GOOS}-${HOST_GOARCH}-bootstrap" && \
-    tar -xzf /tmp/src.tar.gz -C /work && \
-    rm -f /tmp/src.tar.gz && \
-    mv /work/go "/work/${NAME}" && \
-    (cd "/work/${NAME}/src" && GOROOT_BOOTSTRAP=/bootstrap GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash) && \
-    if [ "${HOST_GOOS}" != "linux" ] || [ "${HOST_GOARCH}" != "${BUILD_ARCH}" ]; then \
-      rm -rf "/work/${NAME}/bin/go" "/work/${NAME}/bin/gofmt"; \
-      mv "/work/${NAME}/bin/${HOST_GOOS}_${HOST_GOARCH}/"* "/work/${NAME}/bin/"; \
-      rmdir "/work/${NAME}/bin/${HOST_GOOS}_${HOST_GOARCH}"; \
-      rm -rf "/work/${NAME}/pkg/linux_${BUILD_ARCH}" "/work/${NAME}/pkg/tool/linux_${BUILD_ARCH}"; \
-    fi && \
-    rm -rf "/work/${NAME}/pkg/bootstrap" "/work/${NAME}/pkg/obj" /bootstrap && \
-    tar -C /work -czf "/out/${NAME}.tar.gz" "${NAME}" && \
-    rm -rf /work
-
 # =============================================================================
-# Stage 7 (Docker): Go 1.26.x -> Target Go (native linux/${BUILD_ARCH})
+# Stage 7: Go 1.26.x -> Target Go (native linux/${BUILD_ARCH}, Pass 1)
 # =============================================================================
 FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS stage7-target
 ARG TARGET_TARBALL
@@ -206,11 +177,108 @@ RUN --network=none mkdir -p /out && \
     /out/go/bin/go version && \
     rm -rf /bootstrap /out/go/pkg/bootstrap /out/go/pkg/obj /out/go/src/cmd/dist/dist /out/go/VERSION.cache /root/.cache
 
-# Slim runnable Go image without bootstrap or build-cache layers.
+# =============================================================================
+# Verify: Double-bootstrap (Pass 1 vs Pass 2) + Official distpack SHA256 Match
+# =============================================================================
+FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS verify
+ARG BUILD_ARCH
+ARG TARGET_VERSION
+ARG TARGET_TARBALL
+ARG TARGET_SHA256
+ARG TARGET_OFFICIAL_TARBALL
+ARG TARGET_OFFICIAL_SHA256
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ENV GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
+
+COPY --from=stage7-target /out/go /bootstrap
+COPY cache/src/${TARGET_TARBALL} /tmp/src.tar.gz
+RUN --network=none <<'EOF'
+mkdir -p /out /verify-out /tmp/distpack-work
+echo "${TARGET_SHA256}  /tmp/src.tar.gz" | sha256sum -c -
+
+# Check 1: Pass 2 rebuild in the exact same path (/out/go) using Pass 1 (/bootstrap)
+tar -xzf /tmp/src.tar.gz -C /out
+(cd /out/go/src && GOROOT_BOOTSTRAP=/bootstrap ./make.bash) 2>&1 | tee /verify-out/verify-pass2.log
+
+hash_toolchain() {
+  (cd "$1" && { echo "bin/go"; echo "bin/gofmt"; find pkg/tool -type f | sort; } | xargs sha256sum) > "$2"
+}
+hash_toolchain /bootstrap /verify-out/pass1.sha256
+hash_toolchain /out/go /verify-out/pass2.sha256
+
+DOUBLE_OK=0
+if diff -u /verify-out/pass1.sha256 /verify-out/pass2.sha256; then
+  DOUBLE_OK=1
+fi
+
+# Check 2: Reproduce official Go binary archive via `make.bash -distpack`
+tar -xzf /tmp/src.tar.gz -C /tmp/distpack-work
+(
+  cd /tmp/distpack-work/go/src
+  env -i \
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    HOME="/tmp" \
+    GOTOOLCHAIN=local \
+    GOPROXY=off \
+    GOSUMDB=off \
+    GOOS=linux \
+    GOARCH="${BUILD_ARCH}" \
+    GOROOT_BOOTSTRAP=/out/go \
+    ./make.bash -distpack
+) 2>&1 | tee /verify-out/verify-distpack.log
+
+ACTUAL_OFFICIAL_SHA256="$(sha256sum "/tmp/distpack-work/go/pkg/distpack/${TARGET_OFFICIAL_TARBALL}" | awk '{print $1}')"
+ACTUAL_SRC_SHA256="$(sha256sum "/tmp/distpack-work/go/pkg/distpack/${TARGET_TARBALL}" | awk '{print $1}')"
+
+OFFICIAL_OK=0
+if [[ "${ACTUAL_OFFICIAL_SHA256}" == "${TARGET_OFFICIAL_SHA256}" && "${ACTUAL_SRC_SHA256}" == "${TARGET_SHA256}" ]]; then
+  OFFICIAL_OK=1
+fi
+
+{
+  echo "Go ${TARGET_VERSION} Reproducible Bootstrap Verification Report"
+  echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "Environment: Docker linux/${BUILD_ARCH} (--network=none)"
+  echo "Source: ${TARGET_TARBALL} (sha256=${TARGET_SHA256})"
+  echo "Pass 1 version: $(/bootstrap/bin/go version)"
+  echo "Pass 2 version: $(/out/go/bin/go version)"
+  echo ""
+  echo "=== Check 1: Double-Bootstrap (Pass 1 vs Pass 2) ==="
+  if [[ "${DOUBLE_OK}" == "1" ]]; then
+    echo "RESULT: PASS (bit-for-bit identical across all toolchain binaries)"
+  else
+    echo "RESULT: FAIL (differences detected between pass1 and pass2)"
+  fi
+  echo ""
+  echo "=== Check 2: Official Go Distribution SHA256 Match (make.bash -distpack) ==="
+  echo "Target archive: ${TARGET_OFFICIAL_TARBALL}"
+  echo "  official (go.dev/dl): ${TARGET_OFFICIAL_SHA256}"
+  echo "  rebuilt  (distpack):  ${ACTUAL_OFFICIAL_SHA256}"
+  echo "Source archive: ${TARGET_TARBALL}"
+  echo "  official (go.dev/dl): ${TARGET_SHA256}"
+  echo "  rebuilt  (distpack):  ${ACTUAL_SRC_SHA256}"
+  if [[ "${OFFICIAL_OK}" == "1" ]]; then
+    echo "RESULT: PASS (bit-for-bit identical to official go.dev/dl archive)"
+  else
+    echo "RESULT: FAIL (rebuilt distpack archive does not match official SHA256)"
+  fi
+  echo ""
+  echo "--- Toolchain SHA256 (linux/${BUILD_ARCH}, pass2) ---"
+  cat /verify-out/pass2.sha256
+} | tee /verify-out/verify-report.txt
+
+rm -rf /tmp/src.tar.gz /tmp/distpack-work /bootstrap /out
+[[ "${DOUBLE_OK}" == "1" && "${OFFICIAL_OK}" == "1" ]]
+EOF
+
+# =============================================================================
+# Runtime: Practical Go container for local use (`make docker-image`)
+# =============================================================================
 # Uses RUNTIME_BASE_IMAGE (separated from BUILD_BASE_IMAGE) and installs minimal
 # packages (ca-certificates, git, gcc, libc6-dev) so external modules, VCS stamping,
 # cgo, and `go test -race` work out of the box.
-# Stage 1..7 keep `RUN --network=none`, so the Go toolchain itself is built fully offline.
+# Stage 1..7 and Verify keep `RUN --network=none`, so the Go toolchain itself is
+# built and verified fully offline.
 FROM --platform=linux/${BUILD_ARCH} ${RUNTIME_BASE_IMAGE} AS runtime
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -227,8 +295,8 @@ RUN --network=none mkdir -p "$GOPATH/src" "$GOPATH/bin" && chmod -R 1777 "$GOPAT
 # =============================================================================
 # Export Targets (evaluated only when explicitly targeted via BuildKit)
 # =============================================================================
-FROM scratch AS export-bootstrap
-COPY --from=pack-host-bootstrap /out/ /
+FROM scratch AS export-verify
+COPY --from=verify /verify-out/ /
 
 FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS archive-stage1
 COPY --from=stage1-go14 /out/go /tmp/go

@@ -198,8 +198,6 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
         key = f"GO1{minor}"
         if idx == 2:
             desc = f"Stage {idx}: Go {ver} ({prev_label} -> linux/BUILD_ARCH bootstrap)"
-        elif idx == len(BOOTSTRAP_MINORS) + 1:
-            desc = f"Stage {idx}: Go {ver} ({prev_label} -> Go {ver} + host bootstrap)"
         else:
             desc = f"Stage {idx}: Go {ver} ({prev_label} -> Go {ver}, linux/BUILD_ARCH)"
         lines.extend([
@@ -224,9 +222,7 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
         f"TARGET_SHA256={target_src['sha256']}",
         "",
         f"# Official Go {target_ver} binary distribution checksums (from {DL_JSON_URL})",
-        "# Verified offline via `./make.bash -distpack` against our from-scratch build output.",
-        "# (macOS darwin-*.tar.gz includes Google's Apple Developer ID code signatures, so",
-        "# unsigned linux-*.tar.gz archives are used for exact bit-for-bit archive SHA256 verification.)",
+        "# Verified offline in Docker via `./make.bash -distpack` against our from-scratch build output.",
     ])
     for os_name, arch, label in OFFICIAL_TARGETS:
         target_bin = find_file(target_rel, kind="archive", os_name=os_name, arch=arch)
