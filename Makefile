@@ -32,9 +32,11 @@ HOST_GOARCH ?= $(DETECTED_GOARCH)
 BUILD_ARCH ?= $(HOST_GOARCH)
 
 ifeq ($(BUILD_ARCH),amd64)
-BUILD_BASE_IMAGE := $(LINUX_AMD64_BASE_IMAGE)
+BUILD_BASE_IMAGE := $(BUILD_AMD64_BASE_IMAGE)
+RUNTIME_BASE_IMAGE := $(RUNTIME_AMD64_BASE_IMAGE)
 else ifeq ($(BUILD_ARCH),arm64)
-BUILD_BASE_IMAGE := $(LINUX_ARM64_BASE_IMAGE)
+BUILD_BASE_IMAGE := $(BUILD_ARM64_BASE_IMAGE)
+RUNTIME_BASE_IMAGE := $(RUNTIME_ARM64_BASE_IMAGE)
 else
 $(error Unsupported BUILD_ARCH: $(BUILD_ARCH). Must be amd64 or arm64)
 endif
@@ -49,6 +51,7 @@ DOCKER_BUILD_ARGS := \
 	--build-arg GCC_AMD64_BASE_IMAGE=$(GCC_AMD64_BASE_IMAGE) \
 	--build-arg BUILD_ARCH=$(BUILD_ARCH) \
 	--build-arg BUILD_BASE_IMAGE=$(BUILD_BASE_IMAGE) \
+	--build-arg RUNTIME_BASE_IMAGE=$(RUNTIME_BASE_IMAGE) \
 	--build-arg HOST_GOOS=$(HOST_GOOS) \
 	--build-arg HOST_GOARCH=$(HOST_GOARCH) \
 	--build-arg GO14_TARBALL=$(GO14_TARBALL) \
@@ -130,6 +133,9 @@ fetch:
 pull-base:
 	@docker pull --platform=linux/amd64 $(GCC_AMD64_BASE_IMAGE)
 	@docker pull --platform=linux/$(BUILD_ARCH) $(BUILD_BASE_IMAGE)
+	@if [ "$(RUNTIME_BASE_IMAGE)" != "$(BUILD_BASE_IMAGE)" ]; then \
+		docker pull --platform=linux/$(BUILD_ARCH) $(RUNTIME_BASE_IMAGE); \
+	fi
 
 bootstrap:
 	$(call docker_export,export-bootstrap,out/bootstrap)
@@ -144,7 +150,6 @@ docker-image:
 	$(require_buildx)
 	@docker buildx build \
 		--load \
-		--network=none \
 		$(DOCKER_CACHE_FLAG) \
 		$(DOCKER_BUILD_ARGS) \
 		--target runtime \

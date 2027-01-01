@@ -6,6 +6,7 @@
 ARG GCC_AMD64_BASE_IMAGE=gcc:8.5
 ARG BUILD_ARCH=arm64
 ARG BUILD_BASE_IMAGE=debian:bookworm-slim
+ARG RUNTIME_BASE_IMAGE=debian:bookworm-slim
 ARG HOST_GOOS=darwin
 ARG HOST_GOARCH=arm64
 
@@ -184,7 +185,9 @@ FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS stage7-target
 ARG TARGET_TARBALL
 ARG TARGET_SHA256
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
+# Leave CGO_ENABLED unset so the built Go toolchain follows official behavior
+# (automatically enables cgo when a C compiler is present in the runtime image).
+ENV GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off TZ=UTC LC_ALL=C
 
 COPY --from=stage6-go126 /out/go /bootstrap
 COPY cache/src/${TARGET_TARBALL} /tmp/src.tar.gz
@@ -196,10 +199,23 @@ RUN --network=none mkdir -p /out && \
     /out/go/bin/go version && \
     rm -rf /bootstrap /out/go/pkg/bootstrap /out/go/pkg/obj /out/go/src/cmd/dist/dist /out/go/VERSION.cache /root/.cache
 
-# Slim runnable Go image without bootstrap or build-cache layers
-FROM --platform=linux/${BUILD_ARCH} ${BUILD_BASE_IMAGE} AS runtime
+# Slim runnable Go image without bootstrap or build-cache layers.
+# Uses RUNTIME_BASE_IMAGE (separated from BUILD_BASE_IMAGE) and installs minimal
+# packages (ca-certificates, git, gcc, libc6-dev) so external modules, VCS stamping,
+# cgo, and `go test -race` work out of the box.
+# Stage 1..7 keep `RUN --network=none`, so the Go toolchain itself is built fully offline.
+FROM --platform=linux/${BUILD_ARCH} ${RUNTIME_BASE_IMAGE} AS runtime
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      gcc \
+      git \
+      libc6-dev && \
+    rm -rf /var/lib/apt/lists/*
 COPY --from=stage7-target /out/go /usr/local/go
-ENV PATH="/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ENV GOPATH=/go
+ENV PATH="/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+RUN --network=none mkdir -p "$GOPATH/src" "$GOPATH/bin" && chmod -R 1777 "$GOPATH"
 
 # =============================================================================
 # Export Targets (evaluated only when explicitly targeted via BuildKit)

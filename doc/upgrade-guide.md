@@ -60,5 +60,5 @@ make all
 ## ケース 3: ベース Docker イメージのダイジェストを更新したい場合
 
 1. `docker manifest inspect <image>` で対象プラットフォーム（`linux/amd64` / `linux/arm64`）のダイジェストを確認。
-2. `scripts/update-versions.py` 先頭の `GCC_AMD64_BASE_IMAGE` / `LINUX_AMD64_BASE_IMAGE` / `LINUX_ARM64_BASE_IMAGE` を更新。
+2. `scripts/update-versions.py` 先頭の `GCC_AMD64_BASE_IMAGE` / `BUILD_AMD64_BASE_IMAGE` / `BUILD_ARM64_BASE_IMAGE` / `RUNTIME_AMD64_BASE_IMAGE` / `RUNTIME_ARM64_BASE_IMAGE` を更新。
 3. `make update-versions` で `versions.env` に反映し、`make pull-base && make bootstrap NO_CACHE=1 && make verify` で再検証。

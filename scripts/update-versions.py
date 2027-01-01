@@ -15,9 +15,12 @@ DL_JSON_URL = "https://go.dev/dl/?mode=json&include=all"
 # Pinned container base images (update manually when refreshing base images)
 # gcc:8.5 (linux/amd64) - Stage 1..2 (Go 1.4 C bootstrap + Go 1.17 cross-bootstrap)
 GCC_AMD64_BASE_IMAGE = "gcc@sha256:4717f1177825f3e6b08171d9d4355f9f599a968477805b0c7abd81d013a1e84d"
-# debian:bookworm-slim (linux/amd64 & linux/arm64) - Stage 3..7
-LINUX_AMD64_BASE_IMAGE = "debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b"
-LINUX_ARM64_BASE_IMAGE = "debian@sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5"
+# Build base (Stage 3..7): debian:bookworm-slim (linux/amd64 & linux/arm64)
+BUILD_AMD64_BASE_IMAGE = "debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b"
+BUILD_ARM64_BASE_IMAGE = "debian@sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5"
+# Runtime base (`runtime` stage): separated from build base so runtime OS/packages can evolve independently
+RUNTIME_AMD64_BASE_IMAGE = "debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b"
+RUNTIME_ARM64_BASE_IMAGE = "debian@sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5"
 
 # Stage 1 (Go 1.4 C bootstrap) is not listed in go.dev/dl JSON and is permanently fixed.
 GO14 = {
@@ -161,11 +164,14 @@ def render_versions_env(releases: list[dict], target_spec: str) -> str:
         "# Do not edit manually for patch/minor bumps; run `make update-versions` instead.",
         "",
         "# Base images (pinned by platform-specific digest)",
-        "# gcc:8.5 (linux/amd64) - includes gcc 8.5, bash, tar, coreutils (no apt-get needed)",
+        "# Stage 1..2 (gcc:8.5 linux/amd64) - includes gcc 8.5, bash, tar, coreutils (no apt-get needed)",
         f"GCC_AMD64_BASE_IMAGE={GCC_AMD64_BASE_IMAGE}",
-        "# debian:bookworm-slim (linux/amd64 & linux/arm64) - minimal runtime with bash, tar, coreutils",
-        f"LINUX_AMD64_BASE_IMAGE={LINUX_AMD64_BASE_IMAGE}",
-        f"LINUX_ARM64_BASE_IMAGE={LINUX_ARM64_BASE_IMAGE}",
+        "# Stage 3..7 build base (debian:bookworm-slim) - minimal offline build environment",
+        f"BUILD_AMD64_BASE_IMAGE={BUILD_AMD64_BASE_IMAGE}",
+        f"BUILD_ARM64_BASE_IMAGE={BUILD_ARM64_BASE_IMAGE}",
+        "# Runtime stage base (separated from build base for independent lifecycle)",
+        f"RUNTIME_AMD64_BASE_IMAGE={RUNTIME_AMD64_BASE_IMAGE}",
+        f"RUNTIME_ARM64_BASE_IMAGE={RUNTIME_ARM64_BASE_IMAGE}",
         "",
     ]
 

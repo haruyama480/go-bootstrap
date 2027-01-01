@@ -15,7 +15,7 @@
 | **対応プラットフォーム** | macOS (`darwin/arm64`, `darwin/amd64`) および Linux (`linux/amd64`, `linux/arm64`)。`Makefile` が `uname` から自動判定し、単一の `Dockerfile` とスクリプトで処理する |
 | **コンテナ段（Stage 1〜7 + `runtime`）管理** | **Docker BuildKit (`docker buildx`) 前提**のマルチステージ `Dockerfile`。全 `RUN` に `--network=none` を明記し、`--output type=local`・DAG 遅延評価・ターゲット横断キャッシュを利用する |
 | **途中成果物（`tar.gz`・ログ）の扱い** | ビルド本体のレイヤーには含めず、**ファイル末尾にまとめた Export ターゲット（`FROM scratch`）** として定義し、必要なときだけ `--target` で取り出す |
-| **コンテナ内実行用イメージ** | `stage7-target` からビルドキャッシュ・一時ファイルを除外した `/out/go` のみを新しい `debian:bookworm-slim` へコピーする軽量 **`runtime` ステージ**（`make docker-image`）を提供する |
+| **コンテナ内実行用イメージ** | `stage7-target` からビルドキャッシュ・一時ファイルを除外した `/out/go` を独立したベース（`RUNTIME_BASE_IMAGE`）へコピーし、`ca-certificates`・`git`・`gcc`・`libc6-dev` を入れた **`runtime` ステージ**（`make docker-image`）を提供する |
 | **全体オーケストレーション** | **ミニマルな `Makefile` ＋ 必要最小限のスクリプト**（外部ツール依存なし、Python 3 標準ライブラリのみ） |
 | **バージョン・SHA256 管理（SSOT）** | `versions.env`（KEY=VALUE 形式）を単一の定義源とし、**`scripts/update-versions.py`（`make update-versions`）で `go.dev/dl/` 公式 JSON から自動生成**する |
 | **汚染防止・オフラインビルド** | ソース取得（`fetch`）とビルドを分離。コンテナビルドは全段 **`RUN --network=none`（かつ `apt-get` ゼロ）**、ローカルビルドは **`PATH` 隔離 + `GOTOOLCHAIN=local` + `GOPROXY=off`** を強制する |
@@ -91,13 +91,14 @@ flowchart LR
    - **Stage 2〜7 はすべて `./make.bash` ベースの同一パターンで記述を統一** しており、クロス境界である Stage 2（`stage2-bootstrap`）と Stage 6（`pack-host-bootstrap`）も対称な後段ステージでターゲット向け `bin/` 昇格と `pkg/bootstrap`・`pkg/obj` の削除を行う。
 2. **Stage 2 の Rosetta 2 / QEMU 安定化**
    - `arm64` ホスト上で `linux/amd64` トランスレーション／エミュレーション実行する Go 1.17 では、非同期プリエンプション（`SIGURG`）に起因する間欠的な SIGSEGV が発生し得るため、`stage2-go117` の `ENV` に **`GODEBUG=asyncpreemptoff=1`** を設定している。
-3. **軽量実行イメージ（`runtime` ステージ）の分離**
+3. **実行イメージ（`runtime` ステージ）の分離とベース独立化**
    - ビルドステージ（`stage7-target`）は前段の `COPY /bootstrap`（約 360 MB）や `COPY src.tar.gz`（約 37 MB）が下位レイヤーに残るため約 1.1 GB になる。
-   - `stage7-target` 末尾で `pkg/bootstrap`・`pkg/obj`・`src/cmd/dist/dist`・`VERSION.cache`・`/root/.cache` を削除した上で、新しい `debian:bookworm-slim` に `/out/go` を `/usr/local/go` としてコピーする `runtime` ステージを分離し、ビルドキャッシュ・中間レイヤーゼロ（展開約 419 MB / 圧縮約 100 MB）の実行イメージとしている。
-4. **ベースイメージの固定と完全 `--network=none`**
+   - `stage7-target` 末尾で `pkg/bootstrap`・`pkg/obj`・`src/cmd/dist/dist`・`VERSION.cache`・`/root/.cache` を削除し、かつ `CGO_ENABLED` を未設定のまま `./make.bash` することで、実行環境の C コンパイラ有無に応じて `CGO_ENABLED` が自動決定される公式 Go と同じ挙動にしている。
+   - `runtime` ステージはビルド用ベース（`BUILD_*_BASE_IMAGE`）と明確に分離した `RUNTIME_*_BASE_IMAGE` を使い、`ca-certificates`・`git`・`gcc`・`libc6-dev`（`--no-install-recommends`）を導入して外部モジュール・VCS スタンピング・`cgo`・`go test -race` がそのまま動作する実行イメージ（展開約 697 MB / 圧縮約 196 MB）としている。
+4. **ベースイメージの固定と Stage 1〜7 の完全 `--network=none`**
    - Stage 1〜2: `gcc:8.5` (`linux/amd64`, `@sha256:...` 固定) — C コンパイラ・`bash`・`tar`・`sha256sum` 同梱。
-   - Stage 3〜7・`runtime`: `debian:bookworm-slim` (`linux/amd64` / `linux/arm64`, `@sha256:...` 固定) — `CGO_ENABLED=0` のため C コンパイラ不要。
-   - コンテナ内でパッケージ導入を行わず、全 `RUN` に `--network=none` を明記しているため、`Makefile` 経由でも単体 `docker buildx build` でもオフラインビルドが保証される。
+   - Stage 3〜7 (`BUILD_*_BASE_IMAGE`): `debian:bookworm-slim` (`linux/amd64` / `linux/arm64`, `@sha256:...` 固定) — パッケージ導入ゼロ・全 `RUN --network=none` で Go ツールチェーン本体の完全オフラインビルドを保証。
+   - `runtime` (`RUNTIME_*_BASE_IMAGE`): `BUILD_*_BASE_IMAGE` と独立管理し、最小限の `apt-get` のみネットワークを許可（`apt-get` レイヤーを `COPY /usr/local/go` より前に配置して Go 更新時もキャッシュを再利用）。
 5. **キャッシュ単位の独立性**
    - 各ステージは自身が使用する単一のソース tarball のみを `COPY` して専用 `ARG` の SHA256 で検証する。`TARGET_VERSION` の更新（例: `1.28rc1` → `1.28.0` → `1.29.0`）を行っても Stage 1〜6 の BuildKit キャッシュは無効化されない。
 
@@ -107,7 +108,7 @@ flowchart LR
 
 `versions.env` は `Makefile`（`include`）と `bash`（`source`）の双方から外部ツールなしで直接読める `KEY=VALUE` 形式とし、**`scripts/update-versions.py` により `https://go.dev/dl/?mode=json&include=all` から決定論的に自動生成**する。
 
-- **固定ベースイメージ**: `GCC_AMD64_BASE_IMAGE`, `LINUX_AMD64_BASE_IMAGE`, `LINUX_ARM64_BASE_IMAGE`
+- **固定ベースイメージ**: `GCC_AMD64_BASE_IMAGE`, `BUILD_AMD64_BASE_IMAGE`, `BUILD_ARM64_BASE_IMAGE`, `RUNTIME_AMD64_BASE_IMAGE`, `RUNTIME_ARM64_BASE_IMAGE`
 - **ステージ一覧**: `STAGES=GO14,GO117,GO120,GO122,GO124,GO126,TARGET`（`scripts/fetch.sh` がカンマ分割して動的ループするため、将来 Stage が増えても `fetch.sh` は編集不要）
 - **最終ターゲット変数**: `TARGET_VERSION`, `TARGET_TARBALL`, `TARGET_URL`, `TARGET_SHA256`（バージョン番号をハードコードしないことで、パッチ更新・RC→正式版・奇数マイナー更新は `make update-versions` のみで完結）
 - **公式バイナリ照合用チェックサム**: `TARGET_OFFICIAL_LINUX_AMD64_*` / `TARGET_OFFICIAL_LINUX_ARM64_*`
@@ -126,7 +127,7 @@ flowchart LR
 | `make bootstrap` | Stage 1〜6 を BuildKit（`--network=none`）でビルドし `out/bootstrap/` へ出力（`NO_CACHE=1` でゼロ再ビルド） | 遮断 |
 | `make build` | ローカル `${HOST_GOOS}/${HOST_GOARCH}` で Stage 7（Pass 1）をビルド | なし |
 | `make build-docker` | Docker 内で Stage 7（`linux/${BUILD_ARCH}`）まで完結ビルドし `out/docker-target/` へ出力 | 遮断 |
-| `make docker-image` | 軽量実行イメージ（`$(IMAGE_NAME):$(IMAGE_TAG)`、デフォルト `go-bootstrap:<TARGET_VERSION>`）を BuildKit でビルド＆ロード | 遮断 |
+| `make docker-image` | 実行イメージ（`$(IMAGE_NAME):$(IMAGE_TAG)`、デフォルト `go-bootstrap:<TARGET_VERSION>`）を BuildKit でビルド＆ロード | Stage 1〜7 は遮断 / `runtime` の `apt-get` のみあり |
 | `make verify` | ローカルダブルブートストラップ検証（Check 1）＋ 公式 `distpack` SHA256 完全一致検証（Check 2） | なし |
 | `make all` | `fetch` → `bootstrap` → `build` → `verify` を一気通貫実行 | - |
 | `make export-stage STAGE=stage3` | 指定ステージの `tar.gz` とビルドログを `out/artifacts/` へ出力 | 遮断 |
@@ -152,16 +153,3 @@ flowchart LR
    - Pass 2 のツールチェーンを `GOROOT_BOOTSTRAP` とし、公式 `gorebuild` と同一のクリーン環境（`env -i`, `CGO_ENABLED` 未設定, `GOOS=linux`, `GOARCH=${HOST_GOARCH}`, `GOTOOLCHAIN=local`, `GOPROXY=off`）で `./make.bash -distpack` を実行する。
    - 生成された `go${TARGET_VERSION}.linux-${HOST_GOARCH}.tar.gz` および `go${TARGET_VERSION}.src.tar.gz` の SHA256 が、`versions.env` に記録した `go.dev/dl/` の公式チェックサムと 1 ビットも違わず一致することを完全オフラインで検証する。
    - ※ macOS 向け公式 `darwin-*.tar.gz` 内の実行バイナリには Google の Apple Developer ID コード署名が付与されるため（`gorebuild` 仕様）、公式バイナリをダウンロードせずにアーカイブ全体の SHA256 を照合できるよう署名なしの `linux-${HOST_GOARCH}.tar.gz` を照合対象としている。
-
----
-
-## 7. 実機検証結果（2027-01-01）
-
-- **環境**: Apple Silicon Mac (`Darwin 25.6.0 arm64`) / Colima (Docker Engine 29.2.1 `linux/arm64`, Rosetta 2 for Linux 有効, `docker buildx v0.39.1` / BuildKit `v0.27.1`)
-- **`make docker-image`**（BuildKit フルビルド Stage 1〜7 + `runtime`, 全段 `RUN --network=none`）: PASS（初回合計 **8 分 41 秒**）
-  - 各ステージ実測: `stage1` 48.3s / `stage2` 185.1s / `stage2-bootstrap` 1.5s / `stage3` 38.2s / `stage4` 43.0s / `stage5` 49.3s / `stage6` 70.0s / `stage7` 39.4s / `runtime` 1.1s
-  - 成果物イメージ `go-bootstrap:1.28rc1`: 展開合計 **419 MB**（`debian:bookworm-slim` 108 MB + `/usr/local/go` 311 MB、圧縮 CONTENT SIZE **100 MB**、`/root/.cache` 等ビルドキャッシュゼロ）。`go version` および `go run` 正常動作を確認。
-- **`make bootstrap`**（BuildKit キャッシュ共有）: PASS（`out/bootstrap/go-darwin-arm64-bootstrap.tar.gz`, 65.6 MB）
-- **`make verify`**（ローカル `darwin/arm64`, 完全オフライン）: PASS（所要時間: 2 分 6 秒）
-  - **Check 1**: Pass 1 / Pass 2 の全 11 ツールチェーンバイナリがビット単位で完全一致。
-  - **Check 2**: 再パッケージした `go1.28rc1.linux-arm64.tar.gz` が公式 SHA256 `75498418ef33eb9bc372edc6da2844ab06e6b3e88ddec5bf095168ef998e1e7a` と完全一致、`go1.28rc1.src.tar.gz` も公式 SHA256 `5a3034baa92b62f89165c62094a346343438bf57eb6938ef60767835da2dddc2` と完全一致。

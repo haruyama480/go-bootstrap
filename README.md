@@ -67,25 +67,34 @@ make verify
 make all
 ```
 
-### コンテナ内の Go を使う（軽量実行イメージ）
+### コンテナ内の Go を使う
 
-`make docker-image` で、中間ブートストラップ層やビルドキャッシュを一切含まない軽量な実行専用イメージ（`debian:bookworm-slim` + `/usr/local/go` のみ、展開サイズ約 419 MB / 圧縮コンテンツサイズ約 100 MB）をビルドできます。
+`make docker-image` で、ビルドした Go を使うための実行イメージ（`runtime` ステージ）をビルドできます。
 
 ```bash
-# 軽量実行イメージ（go-bootstrap:<TARGET_VERSION>）をビルド
+# 実行イメージ（go-bootstrap:<TARGET_VERSION>）をビルド
 make docker-image
 
 # コンテナ内の Go を実行
 docker run --rm go-bootstrap:1.28rc1 go version
 
-# カレントディレクトリの Go コードをコンテナ内の Go でテスト・ビルド
-docker run --rm -v "$PWD":/app -w /app go-bootstrap:1.28rc1 go test ./...
+# カレントディレクトリの Go プロジェクトをビルド・テスト
+docker run --rm -v "$PWD":/app -w /app go-bootstrap:1.28rc1 go test -race ./...
 
 # ビルドした go-bootstrap:* Docker イメージを削除（他プロジェクトやベースイメージは削除しません）
 make clean-images
 ```
 
-*(※ 最小構成の `debian:bookworm-slim` ベースのため `git`・`ca-certificates`・`gcc` は同梱していません。標準ライブラリのみ／`vendor/` 済みの純 Go コードの実行・ビルド向けです。)*
+### イメージ・ディスクサイズ目安（`linux/arm64` 実測）
+
+| 対象 | サイズ | 備考 |
+|---|---|---|
+| 実行イメージ (`make docker-image` / `go-bootstrap:1.28rc1`) | **約 697 MB** *(展開)* / **196 MB** *(圧縮)* | `docker images` の DISK USAGE は 893 MB |
+| ベースイメージ合計 (`gcc:8.5` + `debian:bookworm-slim`) | **約 1.75 GB** | `gcc:8.5` 1.61 GB + `debian:bookworm-slim` 136 MB |
+| BuildKit キャッシュ合計 (Stage 1〜7 + `runtime`) | **約 8.5 GB** | `docker buildx du` 実測（`docker buildx prune` で回収可） |
+| ソースキャッシュ (`cache/src/` 全 7 アーカイブ) | **約 189 MB** | `make fetch` 実行後 |
+| ブートストラップ出力 (`make bootstrap`) | **65.6 MB** | `go-darwin-arm64-bootstrap.tar.gz` |
+| Docker Stage 7 出力 (`make build-docker`) | **69 MB** | `stage7-target.tar.gz` |
 
 ### 途中ステージの `tar.gz`・ログ取得や別アーキテクチャの Docker ビルド
 
