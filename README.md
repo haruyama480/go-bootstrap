@@ -1,33 +1,32 @@
 # go-bootstrap-from-c
 
-最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、再現的に検証するためのリポジトリです。**macOS (`darwin/arm64`, `darwin/amd64`)** および **Linux (`linux/amd64`, `linux/arm64`)** に対応しています。
+最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、公式配布アーカイブとのビット完全一致まで Docker 内で再現的に検証するためのリポジトリです。**Apple Silicon macOS / Linux（`arm64` / `amd64`）** に対応しています。
 
 ## 対応プラットフォームと実行方式
 
-`Makefile` が `uname` からホスト OS / アーキテクチャを自動判定します（明示上書きも可能）。
+`Makefile` が `uname -m` から `BUILD_ARCH`（`arm64` / `amd64`）を自動判定し、Stage 1〜7 のビルドと再現性検証（`verify`）をすべて Docker（`--network=none`）内で完結させます（`BUILD_ARCH=amd64` 等での明示上書きも可能）。
 
-| ホスト環境 | Docker (Stage 1〜6) | ローカル (Stage 7 + Verify) |
-|---|---|---|
-| **macOS `arm64`** (Apple Silicon) | Stage 1〜2: `linux/amd64`（Rosetta 2 / QEMU）<br>Stage 3〜6: `linux/arm64`（ネイティブ）→ `darwin/arm64` bootstrap 出力 | ローカル `darwin/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
-| **Linux `amd64`** | **全段 `linux/amd64` ネイティブ（エミュレーションなし）** | ローカル `linux/amd64` ビルド＋ダブル検証＋公式 `linux-amd64.tar.gz` SHA256 照合 |
-| **Linux `arm64`** | Stage 1〜2: `linux/amd64`（`binfmt_misc` / QEMU）<br>Stage 3〜6: `linux/arm64`（ネイティブ） | ローカル `linux/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
+| ホスト CPU | Docker ビルド＆検証（Stage 1〜7 + `verify`） |
+|---|---|
+| **`arm64`** (Apple Silicon macOS / Linux `arm64`) | Stage 1〜2: `linux/amd64`（Rosetta 2 / QEMU）<br>Stage 3〜7・`verify`: **`linux/arm64` ネイティブ** → 公式 `linux-arm64.tar.gz` SHA256 照合 |
+| **`amd64`** (Linux `amd64` / Intel Mac) | **全段 `linux/amd64` ネイティブ（エミュレーションなし）** → 公式 `linux-amd64.tar.gz` SHA256 照合 |
 
-## ブートストラップチェーン（全 7 段階）
+## ブートストラップチェーン（全 7 段階＋検証）
 
-| Stage | ビルド環境 | 入力 | 出力 |
+| Stage | ビルド環境（すべて `--network=none`） | 入力 | 出力 |
 |---|---|---|---|
-| Stage 1 | Docker `linux/amd64` (`gcc:8.5` 固定) | C コンパイラ | Go 1.4 (`go1.4-bootstrap-20171003`) |
-| Stage 2 | Docker `linux/amd64` (`gcc:8.5` 固定) + `stage2-bootstrap` | Go 1.4 | Go 1.17.x (`linux/${BUILD_ARCH}` ブートストラップ) |
-| Stage 3 | Docker `linux/${BUILD_ARCH}` (`debian:bookworm-slim` 固定) | Go 1.17.x | Go 1.20.x (`linux/${BUILD_ARCH}`) |
-| Stage 4 | Docker `linux/${BUILD_ARCH}` | Go 1.20.x | Go 1.22.x (`linux/${BUILD_ARCH}`) |
-| Stage 5 | Docker `linux/${BUILD_ARCH}` | Go 1.22.x | Go 1.24.x (`linux/${BUILD_ARCH}`) |
-| Stage 6 | Docker `linux/${BUILD_ARCH}` + `pack-host-bootstrap` | Go 1.24.x | Go 1.26.x (`linux/${BUILD_ARCH}` ＋ `${HOST_GOOS}/${HOST_GOARCH}` ブートストラップ) |
-| Stage 7 (Local) | **ローカル `${HOST_GOOS}/${HOST_GOARCH}`** | Go 1.26.x | **Target Go** ＋ ダブルブートストラップ & 公式 `distpack` SHA256 検証 |
-| Stage 7 (Docker) | Docker `linux/${BUILD_ARCH}` (`make build-docker` / `make docker-image`) | Go 1.26.x | **Target Go (`linux/${BUILD_ARCH}`)** または軽量実行イメージ (`runtime`) |
+| Stage 1 | `linux/amd64` (`gcc:8.5` 固定) | C コンパイラ | Go 1.4 (`go1.4-bootstrap-20171003`) |
+| Stage 2 | `linux/amd64` (`gcc:8.5` 固定) + `stage2-bootstrap` | Go 1.4 | Go 1.17.x (`linux/${BUILD_ARCH}` ブートストラップ) |
+| Stage 3 | `linux/${BUILD_ARCH}` (`debian:bookworm-slim` 固定) | Go 1.17.x | Go 1.20.x (`linux/${BUILD_ARCH}`) |
+| Stage 4 | `linux/${BUILD_ARCH}` | Go 1.20.x | Go 1.22.x (`linux/${BUILD_ARCH}`) |
+| Stage 5 | `linux/${BUILD_ARCH}` | Go 1.22.x | Go 1.24.x (`linux/${BUILD_ARCH}`) |
+| Stage 6 | `linux/${BUILD_ARCH}` | Go 1.24.x | Go 1.26.x (`linux/${BUILD_ARCH}`) |
+| Stage 7 | `linux/${BUILD_ARCH}` | Go 1.26.x | **Target Go (`linux/${BUILD_ARCH}`, Pass 1)** |
+| Verify | `linux/${BUILD_ARCH}` (`make verify`) | Target Go (Pass 1) | Pass 2 ダブルブートストラップ一致 ＆ 公式 `-distpack` SHA256 照合 |
+| Runtime | `linux/${BUILD_ARCH}` (`make docker-image`) | Target Go (Pass 1) | ローカルから使うための実行用コンテナイメージ (`go-bootstrap-from-c:<TARGET_VERSION>`) |
 
-- 全ソースアーカイブおよび公式バイナリチェックサムは `versions.env` でピン留めし、`scripts/update-versions.py` で自動生成できます。
-- Docker ビルド（Stage 1〜7）は **Docker BuildKit (`docker buildx`)** 前提で、全 `RUN` に `--network=none`（かつ `apt-get` ゼロ）を強制します。
-- ローカル検証（Stage 7）は `PATH` 先頭にトラップ用 `go` / `gofmt` を配置してホスト既存 Go の混入を遮断し（`/usr/bin/go` がある Linux 環境でも動作）、`GOTOOLCHAIN=local`・`GOPROXY=off`・`CGO_ENABLED=0` を強制します。
+- 全ソースアーカイブおよび公式バイナリチェックサムは `versions.env`（lockfile）でピン留めし、`scripts/update-versions.py` で自動生成できます。
+- Stage 1〜7 および `verify` は **Docker BuildKit (`docker buildx`)** 前提で、全 `RUN` に `--network=none`（かつ `apt-get` ゼロ）を強制します。
 
 ### 信頼境界（Trust Anchor）
 
@@ -36,7 +35,7 @@
 
 ## 前提環境
 
-- macOS (`arm64` / `amd64`) または Linux (`amd64` / `arm64`)
+- macOS または Linux（`arm64` / `amd64`）
 - GNU Make / bash / Python 3（標準ライブラリのみ、`make update-versions` で使用）
 - Docker ＋ **Docker BuildKit (`docker buildx`)**（必須）
   - macOS (Homebrew) 導入例:
@@ -56,17 +55,17 @@ make fetch
 # 2. (任意) ベースイメージを事前取得
 make pull-base
 
-# 3. Docker で Stage 1〜6 を --network=none でビルドし、ホスト向け Go 1.26 bootstrap を生成
-make bootstrap
-# ※ キャッシュを使わず完全ゼロから通し検証する場合:
-# make bootstrap NO_CACHE=1
-
-# 4. ローカルで Target Go をビルド（Pass 1）＋ 自身で再ビルド（Pass 2）し、
-#    ダブルブートストラップ一致 & Go 公式配布アーカイブ SHA256 一致を検証
+# 3. Docker 内で Stage 1〜7 を --network=none でビルドし、
+#    ダブルブートストラップ一致 ＆ Go 公式配布アーカイブ SHA256 一致を検証
 make verify
+# ※ キャッシュを使わず完全ゼロから通し検証する場合:
+# make verify NO_CACHE=1
+
+# 4. ビルドした Go をローカルから使うための実行イメージをビルド
+make docker-image
 ```
 
-一括実行する場合:
+一括実行する場合（`fetch` → `verify` → `docker-image`）：
 
 ```bash
 make all
@@ -75,7 +74,7 @@ make all
 ### コンテナ内の Go を使う
 
 `make docker-image` で、ビルドした Go を使うための実行イメージ（`runtime` ステージ）をビルドできます。
-Go ツールチェーン本体（Stage 1〜7）は `--network=none` で完全オフライン・再現性検証対象としてビルドされ、`runtime` ステージはその成果物を実用コンテナに載せる用途のため、`apt-get` による OS パッケージ導入部分のみネットワークを使用し再現対象外としています。
+Go ツールチェーン本体（Stage 1〜7 および `verify`）は `--network=none` で完全オフライン・再現性検証対象としてビルドされ、`runtime` ステージはその成果物を実用コンテナに載せる用途のため、`apt-get` による OS パッケージ導入部分のみネットワークを使用し再現対象外としています。
 
 ```bash
 # 実行イメージ（go-bootstrap-from-c:<TARGET_VERSION>）をビルド
@@ -91,7 +90,7 @@ docker run --rm -v "$PWD":/app -w /app go-bootstrap-from-c:1.28rc1 go test -race
 make clean-images
 ```
 
-### 途中ステージの `tar.gz`・ログ取得や別アーキテクチャの Docker ビルド
+### 途中ステージの `tar.gz`・ログ取得や別アーキテクチャの検証
 
 BuildKit の DAG 遅延評価により、通常ビルドでは不要なアーカイブ化ステージは実行されず、必要なときだけキャッシュ済みステージから取り出せます。
 
@@ -99,29 +98,26 @@ BuildKit の DAG 遅延評価により、通常ビルドでは不要なアーカ
 # 特定ステージの tar.gz + ビルドログを out/artifacts/ へ出力（stage1 〜 stage7）
 make export-stage STAGE=stage3
 
-# Docker 内で Stage 7（Target Go linux/${BUILD_ARCH}）まで完結ビルドして out/docker-target/ へ出力
-make build-docker
-
-# 例: Apple Silicon Mac 上から linux/amd64 向け Docker パイプラインをビルドする場合
-make pull-base BUILD_ARCH=amd64
-make build-docker HOST_GOOS=linux HOST_GOARCH=amd64 BUILD_ARCH=amd64
-
 # 全ステージ（Stage 1〜7）の tar.gz + ビルドログを out/artifacts/ へ一括出力
 make export-all-artifacts
+
+# 例: Apple Silicon Mac 上から linux/amd64 向けパイプラインを検証する場合
+make pull-base BUILD_ARCH=amd64
+make verify BUILD_ARCH=amd64
 ```
 
 ## ビルド結果
 
 ### 検証結果の確認
 
-`make verify` は以下 2 つの再現性チェックを実行し、結果を `out/verify-report.txt` に出力します。
+`make verify` は Docker 内（`--network=none`）で以下 2 つの再現性チェックを実行し、結果を `out/verify/verify-report.txt` に出力します。
 
-1. **ローカルダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/${HOST_GOOS}_${HOST_GOARCH}/*` の SHA256 がビット単位で完全一致することを確認。*(ローカル Pass 1/2 はホストの C コンパイラへ依存しないよう意図的に `CGO_ENABLED=0` でビルドしているため、`out/go<VERSION>-pass2/bin/go` を直接 cgo ビルドに使う場合は `CGO_ENABLED=1` を明示してください。`out/distpack/` および `make docker-image` 版は公式 Go と同じく実行環境に応じて自動判定されます。)*
-2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `linux-${HOST_GOARCH}.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-*.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-${HOST_GOARCH}.tar.gz` を使用）。
+1. **ダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）を同一パス `/out/go` でビルドし、`bin/go`, `bin/gofmt`, `pkg/tool/linux_${BUILD_ARCH}/*` の SHA256 がビット単位で完全一致することを確認。
+2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `go<TARGET>.linux-${BUILD_ARCH}.tar.gz` および `go<TARGET>.src.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証。
 
 ### ローカルに残るイメージとサイズ（`linux/arm64` 実測）
 
-`make bootstrap` / `make build-docker` / `make export-*` は BuildKit の `--output type=local` で直接ホストへ書き出すため、**Stage 1〜7 の中間イメージは `docker images` に残りません**。
+`make verify` / `make export-*` は BuildKit の `--output type=local` で直接ホストへ書き出すため、**Stage 1〜7・`verify` の中間イメージは `docker images` に残りません**。
 
 **ローカル Docker イメージ（`docker images`）**
 
@@ -139,13 +135,13 @@ make export-all-artifacts
 
 | 場所 | 内容 | サイズ目安 | 削除方法 |
 |---|---|---|---|
-| BuildKit キャッシュ (`docker buildx du`) | Stage 1〜7・`runtime` のビルドキャッシュ | **約 8.5 GB** | `docker buildx prune` |
-| `out/` | ブートストラップ・ローカルビルド (Pass 1/2)・検証出力 (`make all` 実行時) | **約 920 MB** | `make clean` |
+| BuildKit キャッシュ (`docker buildx du`) | Stage 1〜7・`verify`・`runtime` のビルドキャッシュ | **約 8〜10 GB** | `docker buildx prune` |
 | `cache/src/` | 取得済み Go ソースアーカイブ（全 7 ファイル） | **約 189 MB** | `make distclean` |
+| `out/` | 検証レポート・ログ（`out/verify/`） | **約 5.5 KB** | `make clean` |
 
 ## ドキュメント
 
 - [doc/bootstrap-requirements.md](doc/bootstrap-requirements.md) — Go 1.0〜1.28 の必須コンパイラ一覧・ローリングポリシー調査
-- [doc/architecture-decision.md](doc/architecture-decision.md) — Apple Silicon macOS / Linux 環境における構成選定（ADR）
-- [doc/pipeline-design.md](doc/pipeline-design.md) — BuildKit DAG 分岐・`runtime` イメージ・`versions.env`・`Makefile` のパイプライン管理設計
+- [doc/architecture-decision.md](doc/architecture-decision.md) — Docker BuildKit 完全完結構成の選定（ADR）
+- [doc/pipeline-design.md](doc/pipeline-design.md) — BuildKit DAG・`verify` / `runtime` ステージ・`versions.env`・`Makefile` のパイプライン管理設計
 - [doc/upgrade-guide.md](doc/upgrade-guide.md) — 新しい Go バージョン追加時のアップデート手順（自動更新・ブートストラップ段追加・ベースイメージ更新）

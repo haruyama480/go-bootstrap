@@ -35,18 +35,18 @@ make all
 
 - **対象例**: **Go 1.30**（Go 1.28 が必須）、**Go 1.32**（Go 1.30 が必須）など、新しい偶数マイナー系列の登場時。
 - `make update-versions TARGET=1.30.0` を実行すると、ブートストラップ段不足が自動検知されてエラーになります。
-- **編集が必要なのは以下の 3 ファイルのみ** です（`scripts/fetch.sh` と `scripts/verify-local.sh` は `STAGES` と `TARGET_*` を動的参照するため編集不要）：
+- **編集が必要なのは以下の 3 ファイルのみ** です（`scripts/fetch.sh` は `STAGES` を動的参照するため編集不要）：
 
 1. **`scripts/update-versions.py`**
    - `BOOTSTRAP_MINORS` の末尾に新しいブートストラップ系列を追加します（例: Go 1.30 対応時は `[17, 20, 22, 24, 26, 28]`）。
 2. **`Dockerfile`**
    - 先頭のグローバル `ARG` に新段の `GO128_TARBALL` / `GO128_SHA256` を追加。
-   - 新しいブートストラップ段（`stage7-go128`）を `stage3-go120`〜`stage6-go126` と同じ純粋な `linux/${BUILD_ARCH}` ビルドで追加（`stage6-go126` の書き換えは不要）。
-   - `pack-host-bootstrap` の `COPY --from` を `stage6-go126` に、使用 tarball / SHA256 を `GO128_TARBALL` / `GO128_SHA256` に更新。
-   - Docker 版最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）・`runtime` の参照先を `stage8-target` へ更新し、下部の `archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-all-artifacts` を更新。
+   - 新しいブートストラップ段（`stage7-go128`）を `stage3-go120`〜`stage6-go126` と同じ純粋な `linux/${BUILD_ARCH}` ビルドで追加。
+   - 最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）へ更新。
+   - `verify` および `runtime` ステージの `COPY --from` を `stage8-target` へ更新。
+   - 下部の `archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-all-artifacts` を更新。
 3. **`Makefile`**
-   - `DOCKER_BUILD_ARGS` に `--build-arg GO128_TARBALL=$(GO128_TARBALL)` / `GO128_SHA256=$(GO128_SHA256)` を追加。
-   - `build-docker` ターゲットの `export-stage7` を `export-stage8` へ更新（あわせて `help` の Stage 数を更新）。
+   - `DOCKER_BUILD_ARGS` に `--build-arg GO128_TARBALL=$(GO128_TARBALL)` / `GO128_SHA256=$(GO128_SHA256)` を追加（あわせて `help` の Stage 数表記を更新）。
 
 編集後、`versions.env` を自動生成して通し検証します：
 
@@ -61,4 +61,4 @@ make all
 
 1. `docker manifest inspect <image>` で対象プラットフォーム（`linux/amd64` / `linux/arm64`）のダイジェストを確認。
 2. `scripts/update-versions.py` 先頭の `GCC_AMD64_BASE_IMAGE` / `BUILD_AMD64_BASE_IMAGE` / `BUILD_ARM64_BASE_IMAGE` / `RUNTIME_AMD64_BASE_IMAGE` / `RUNTIME_ARM64_BASE_IMAGE` を更新。
-3. `make update-versions` で `versions.env` に反映し、`make pull-base && make bootstrap NO_CACHE=1 && make verify` で再検証。
+3. `make update-versions` で `versions.env` に反映し、`make pull-base && make verify NO_CACHE=1 && make docker-image` で再検証。
