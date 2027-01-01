@@ -66,9 +66,6 @@ make all
 メインチェーン（`export-bootstrap`）のレイヤーには含めず、必要なときだけ別ターゲットで取り出せます（キャッシュ再利用のため `docker-buildx` の利用を推奨）。
 
 ```bash
-# 全ステージ（Stage 1〜7）のビルドログを out/logs/ へ出力
-make export-logs
-
 # 特定ステージの tar.gz + ビルドログを out/artifacts/ へ出力（stage1 〜 stage7）
 make export-stage STAGE=stage3
 
@@ -79,7 +76,7 @@ make build-docker
 make pull-base BUILD_ARCH=amd64
 make build-docker HOST_GOOS=linux HOST_GOARCH=amd64 BUILD_ARCH=amd64
 
-# 全ステージの tar.gz + ビルドログを out/artifacts/ へ一括出力
+# 全ステージ（Stage 1〜7）の tar.gz + ビルドログを out/artifacts/ へ一括出力
 make export-all-artifacts
 ```
 
@@ -133,7 +130,7 @@ make all
    - 先頭のグローバル `ARG` に新段の `GO128_TARBALL` / `GO128_SHA256` を追加。
    - 旧最終ブートストラップ段（`stage6-go126`）の `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH}` を外し、Stage 3〜5 と同じ純粋な `linux/${BUILD_ARCH}` ビルドに変更。
    - 新しい最終ブートストラップ段（`stage7-go128`：`GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash`）を追加し、`pack-host-bootstrap` の `COPY --from` を `stage7-go128` に変更。
-   - Docker 版最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）へ繰り上げ、`archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-logs` / `export-all-artifacts` を更新。
+   - Docker 版最終ターゲット段を `stage8-target`（`COPY --from=stage7-go128 /out/go /bootstrap`）へ繰り上げ、`archive-stage7` / `export-stage7` / `archive-stage8` / `export-stage8` / `export-all-artifacts` を更新。
 3. **`Makefile`**
    - `DOCKER_BUILD_ARGS` に `--build-arg GO128_TARBALL=$(GO128_TARBALL)` / `GO128_SHA256=$(GO128_SHA256)` を追加。
    - `build-docker` ターゲットの `export-stage7` を `export-stage8` へ更新（あわせて `help` の Stage 数を更新）。

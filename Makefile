@@ -104,7 +104,7 @@ define docker_export
 	fi
 endef
 
-.PHONY: help update-versions check-versions fetch pull-base bootstrap build build-docker verify all export-logs export-stage export-all-artifacts clean distclean
+.PHONY: help update-versions check-versions fetch pull-base bootstrap build build-docker verify all export-stage export-all-artifacts clean distclean
 
 help:
 	@echo "Current target: Go $(TARGET_VERSION) (host=$(HOST_GOOS)/$(HOST_GOARCH), docker=linux/$(BUILD_ARCH))"
@@ -122,7 +122,6 @@ help:
 	@echo "  make build-docker          Build Go $(TARGET_VERSION) in Docker (Stage 7, linux/$(BUILD_ARCH)) -> out/docker-target/"
 	@echo "  make verify                Double-bootstrap Go $(TARGET_VERSION) + verify official distpack SHA256"
 	@echo "  make all                   Run fetch -> bootstrap -> build -> verify"
-	@echo "  make export-logs           Export Stage 1..7 build logs to out/logs/"
 	@echo "  make export-stage STAGE=stage3"
 	@echo "                             Export a specific stage's tar.gz + log to out/artifacts/"
 	@echo "  make export-all-artifacts  Export all Stage 1..7 tar.gz + logs to out/artifacts/"
@@ -155,9 +154,6 @@ verify:
 	@HOST_GOOS="$(HOST_GOOS)" HOST_GOARCH="$(HOST_GOARCH)" ./scripts/verify-local.sh verify
 
 all: fetch bootstrap build verify
-
-export-logs:
-	$(call docker_export,export-logs,out/logs)
 
 export-stage:
 	$(call docker_export,export-$(STAGE),out/artifacts)

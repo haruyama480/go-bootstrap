@@ -54,46 +54,43 @@ BuildKit は **指定した `--target` から到達可能なステージのみ�
 flowchart LR
     subgraph Main["メインチェーン（make bootstrap で実行される範囲）"]
         S1["stage1-go14<br/>(linux/amd64)"]
-        S2["stage2-go117<br/>(linux/amd64 → linux/BUILD_ARCH)"]
+        S2["stage2-go117<br/>(linux/amd64 + linux/BUILD_ARCH)"]
+        S2B["stage2-bootstrap<br/>(linux/BUILD_ARCH 昇格)"]
         S3["stage3-go120<br/>(linux/BUILD_ARCH)"]
         S4["stage4-go122<br/>(linux/BUILD_ARCH)"]
         S5["stage5-go124<br/>(linux/BUILD_ARCH)"]
         S6["stage6-go126<br/>(linux/BUILD_ARCH + HOST target)"]
         PB["pack-host-bootstrap<br/>(go-HOST_GOOS-HOST_GOARCH-bootstrap.tar.gz)"]
         EB["export-bootstrap<br/>(FROM scratch)"]
-        S1 -->|"/out/go のみ"| S2 -->|"/out/go のみ"| S3 -->|"/out/go のみ"| S4 -->|"/out/go のみ"| S5 -->|"/out/go のみ"| S6 -->|"/out/go"| PB --> EB
+        S1 -->|"/out/go のみ"| S2 -->|"/out/go"| S2B -->|"/out/go"| S3 -->|"/out/go のみ"| S4 -->|"/out/go のみ"| S5 -->|"/out/go のみ"| S6 -->|"/out/go"| PB --> EB
     end
 
     subgraph Side["サイドターゲット（--target 指定時のみ実行・メインに含まれない）"]
         S7["stage7-target<br/>(Docker linux/BUILD_ARCH)"]
-        A7["archive-stage7 / export-stage7<br/>(make build-docker)"]
-        EL["export-logs<br/>(FROM scratch)"]
-        A1["archive-stage1..6<br/>(tar.gz 化)"]
-        ES["export-stage1..6 /<br/>export-all-artifacts<br/>(FROM scratch)"]
-        S6 -.->|"/out/go のみ"| S7 --> A7
+        A1["archive-stage1..7<br/>(tar.gz + build.log 化)"]
+        ES["export-stage1..7 /<br/>export-all-artifacts<br/>(FROM scratch)"]
+        S6 -.->|"/out/go のみ"| S7
         A1 --> ES
     end
 
-    S1 -.->|"/out/build.log"| EL
-    S7 -.->|"/out/build.log"| EL
     S1 -.->|"/out/go + log"| A1
-    S6 -.->|"/out/go + log"| A1
+    S7 -.->|"/out/go + log"| A1
 ```
 
 ### 3.2 設計上の重要ポイント
 
-1. **マルチプラットフォーム引数化（単一 `Dockerfile`）**
+1. **マルチプラットフォーム引数化とステージ記述の統一（単一 `Dockerfile`）**
    - `BUILD_ARCH`（`amd64` / `arm64`）、`BUILD_BASE_IMAGE`、`HOST_GOOS`（`darwin` / `linux`）、`HOST_GOARCH` を `ARG` として受け取る。
    - `linux/amd64` ホストでは Stage 1〜7 すべてを `linux/amd64` ネイティブで実行（エミュレーションゼロ）。
    - `arm64` ホスト（Mac Studio / Linux `arm64`）では Stage 1〜2 のみ `linux/amd64`、Stage 3 以降は `linux/arm64` ネイティブで実行。
-   - `pack-host-bootstrap` は `HOST_GOOS=linux && HOST_GOARCH=BUILD_ARCH` の場合は非クロスとしてそのまま梱包し、クロスビルド時（`darwin` 等）のみ `bin/${HOST_GOOS}_${HOST_GOARCH}/*` を展開して `go-${HOST_GOOS}-${HOST_GOARCH}-bootstrap.tar.gz` を生成する。
+   - **Stage 2〜7 はすべて `./make.bash` ベースの同一パターンで記述を統一** しており、クロス境界である Stage 2（`stage2-bootstrap`）と Stage 6（`pack-host-bootstrap`）も対称な後段ステージでターゲット向け `bin/` 昇格と `pkg/bootstrap`・`pkg/obj` の削除を行う（Go 付属の `bootstrap.bash` が行う不要な `bzip2 -9` 圧縮も回避でき、`bzip2` 非同梱の `debian:bookworm-slim` でもそのまま動作する）。
 2. **Stage 2 の Rosetta 2 / QEMU 安定化**
    - `arm64` ホスト上で `linux/amd64` トランスレーション／エミュレーション実行する Go 1.17 では、非同期プリエンプション（`SIGURG`）に起因する間欠的な SIGSEGV が発生し得るため、`stage2-go117` の `ENV` に **`GODEBUG=asyncpreemptoff=1`** を設定している。
-3. **次ステージへの引き継ぎ最小化とサイドターゲット分離**
+3. **次ステージへの引き継ぎ最小化とサイドターゲットを末尾にまとめる理由**
    - 各ステージは `SHELL ["/bin/bash", "-euo", "pipefail", "-c"]` で `/out/build.log` にログを残すが、次ステージは `COPY --from=stageN /out/go /bootstrap` のみを行うため、ログや前段のソースは後続レイヤーに混入しない。
-   - `export-bootstrap` を `stage7-target` や `archive-stage1..6` より前に配置しているため、BuildKit はもちろん legacy `docker build` でも `make bootstrap` 実行時にサイドターゲットが走らない。
+   - BuildKit (`docker-buildx`) なら `--target` から到達するステージしか実行されないが、**BuildKit 非使用（legacy `docker build`）環境では `Dockerfile` を上から `--target` まで線形にすべて実行する**。そのため、`archive-stage1..7` / `export-stage1..7` / `export-all-artifacts` はすべて `export-bootstrap` より下にまとめて配置し、legacy 環境でも `make bootstrap` 時に不要な `tar.gz` 圧縮が走らないようにしている。
 4. **ベースイメージの固定と `apt-get` ゼロ**
-   - Stage 1〜2: `gcc:8.5` (`linux/amd64`, `@sha256:...` 固定) — C コンパイラ・`bash`・`tar`・`bzip2`・`sha256sum` 同梱。
+   - Stage 1〜2: `gcc:8.5` (`linux/amd64`, `@sha256:...` 固定) — C コンパイラ・`bash`・`tar`・`sha256sum` 同梱。
    - Stage 3〜7: `debian:bookworm-slim` (`linux/amd64` / `linux/arm64`, `@sha256:...` 固定) — `CGO_ENABLED=0` のため C コンパイラ不要。
    - コンテナ内でパッケージ導入を一切行わないため、全段 `--network=none` で再現可能。
 5. **キャッシュ単位の独立性**
@@ -126,7 +123,6 @@ flowchart LR
 | `make build-docker` | Docker 内で Stage 7（`linux/${BUILD_ARCH}`）まで完結ビルドし `out/docker-target/` へ出力 | 遮断 |
 | `make verify` | ローカルダブルブートストラップ検証（Check 1）＋ 公式 `distpack` SHA256 完全一致検証（Check 2） | なし |
 | `make all` | `fetch` → `bootstrap` → `build` → `verify` を一気通貫実行 | - |
-| `make export-logs` | Stage 1〜7 の全ビルドログを `out/logs/` へ出力 | 遮断 |
 | `make export-stage STAGE=stage3` | 指定ステージの `tar.gz` とビルドログを `out/artifacts/` へ出力 | 遮断 |
 | `make export-all-artifacts` | 全ステージ（Stage 1〜7）の `tar.gz` とログを `out/artifacts/` へ一括出力 | 遮断 |
 | `make clean` / `make distclean` | `out/` のみ削除 / `out/` と `cache/` を全削除 | - |
@@ -165,4 +161,4 @@ flowchart LR
   - **Check 2**: 再パッケージした `go1.28rc1.linux-arm64.tar.gz` が公式 SHA256 `75498418ef33eb9bc372edc6da2844ab06e6b3e88ddec5bf095168ef998e1e7a` と完全一致、`go1.28rc1.src.tar.gz` も公式 SHA256 `5a3034baa92b62f89165c62094a346343438bf57eb6938ef60767835da2dddc2` と完全一致。
 - **運用上の補足（`docker-buildx` の有無）**:
   - `Makefile` は `docker buildx` を優先し、未導入時は legacy `docker build` + `docker cp`（`dev/ etc/ proc/ sys/` 掃除込み）へフォールバックする。
-  - ただし legacy builder では別 `--target` 間でキャッシュ共有や DAG 遅延評価が効かないため、サイドターゲット（`export-logs`, `export-stage` 等）を高速に使う場合は `docker-buildx` の導入を推奨する。
+  - ただし legacy builder では別 `--target` 間でキャッシュ共有や DAG 遅延評価が効かないため、サイドターゲット（`export-stage`, `export-all-artifacts` 等）を高速に使う場合は `docker-buildx` の導入を推奨する。

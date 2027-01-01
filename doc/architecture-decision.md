@@ -50,9 +50,9 @@ Go 1.16 以降は `darwin/arm64` 対応だが、最新の macOS（macOS 15 以�
 - **将来的な再現性の劣化**:
   - ホスト macOS / Command Line Tools の更新のたびに過去段のビルドが壊れるリスクを抱えることになる。
 
-### 2.4 `src/bootstrap.bash` と `make.bash` によるクロスブートストラップ
-- `linux/amd64` 上の Go 1.4 から `GOOS=linux GOARCH=${BUILD_ARCH} ./bootstrap.bash` を実行すれば、**Stage 2（Go 1.17.13）で直ちにホストと同アーキテクチャの `linux/${BUILD_ARCH}` ネイティブ実行へ移行**できる（`BUILD_ARCH=amd64` の同アーキテクチャ実行にも標準対応）。
-- 同様に、Stage 6（Go 1.26、`LC_UUID` 対応済み）で `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash` を実行し、別ステージ `pack-host-bootstrap` でパッケージングすれば、macOS / Linux いずれのホストでもそのまま動くブートストラップ一式を取り出せる（`debian:bookworm-slim` に `bzip2` が不要になる利点もある）。
+### 2.4 `make.bash` によるクロスブートストラップと後段昇格の統一
+- `linux/amd64` 上の Go 1.4 から `GOOS=linux GOARCH=${BUILD_ARCH} ./make.bash` を実行し、後段ステージ（`stage2-bootstrap`）でターゲット向け `bin/` へ昇格すれば、**Stage 2（Go 1.17.x）で直ちにホストと同アーキテクチャの `linux/${BUILD_ARCH}` ネイティブ実行へ移行**できる。
+- 同様に、Stage 6（Go 1.26.x、`LC_UUID` 対応済み）で `GOOS=${HOST_GOOS} GOARCH=${HOST_GOARCH} ./make.bash` を実行し、対称な後段ステージ（`pack-host-bootstrap`）で昇格・パッケージングすることで、Stage 2〜7 のビルド記述を `./make.bash` で統一しつつ、`bzip2` 非同梱の `debian:bookworm-slim` でもそのまま動作する。
 
 ---
 
@@ -88,7 +88,7 @@ Go 1.16 以降は `darwin/arm64` 対応だが、最新の macOS（macOS 15 以�
 flowchart TD
     subgraph S0["Docker: linux/amd64 (gcc:8.5 固定)"]
         A["C コンパイラ"] --> B["Stage 1: Go 1.4<br/>(go1.4-bootstrap-20171003, CGO_ENABLED=0)"]
-        B -->|"GOOS=linux GOARCH=BUILD_ARCH<br/>./bootstrap.bash"| C["Stage 2: Go 1.17.13<br/>(linux/BUILD_ARCH bootstrap)"]
+        B -->|"GOOS=linux GOARCH=BUILD_ARCH<br/>./make.bash + stage2-bootstrap"| C["Stage 2: Go 1.17.x<br/>(linux/BUILD_ARCH bootstrap)"]
     end
 
     subgraph S1["Docker: linux/BUILD_ARCH (debian:bookworm-slim 固定・ネイティブ実行)"]
