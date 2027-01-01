@@ -8,7 +8,7 @@
 
 | ホスト環境 | Docker (Stage 1〜6) | ローカル (Stage 7 + Verify) |
 |---|---|---|
-| **macOS `arm64`** (Mac Studio 等) | Stage 1〜2: `linux/amd64`（Rosetta 2 / QEMU）<br>Stage 3〜6: `linux/arm64`（ネイティブ）→ `darwin/arm64` bootstrap 出力 | ローカル `darwin/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
+| **macOS `arm64`** (Apple Silicon) | Stage 1〜2: `linux/amd64`（Rosetta 2 / QEMU）<br>Stage 3〜6: `linux/arm64`（ネイティブ）→ `darwin/arm64` bootstrap 出力 | ローカル `darwin/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
 | **Linux `amd64`** | **全段 `linux/amd64` ネイティブ（エミュレーションなし）** | ローカル `linux/amd64` ビルド＋ダブル検証＋公式 `linux-amd64.tar.gz` SHA256 照合 |
 | **Linux `arm64`** | Stage 1〜2: `linux/amd64`（`binfmt_misc` / QEMU）<br>Stage 3〜6: `linux/arm64`（ネイティブ） | ローカル `linux/arm64` ビルド＋ダブル検証＋公式 `linux-arm64.tar.gz` SHA256 照合 |
 
@@ -98,7 +98,7 @@ make export-stage STAGE=stage3
 # Docker 内で Stage 7（Target Go linux/${BUILD_ARCH}）まで完結ビルドして out/docker-target/ へ出力
 make build-docker
 
-# 例: Mac Studio 上から linux/amd64 向け Docker パイプラインをビルドする場合
+# 例: Apple Silicon Mac 上から linux/amd64 向け Docker パイプラインをビルドする場合
 make pull-base BUILD_ARCH=amd64
 make build-docker HOST_GOOS=linux HOST_GOARCH=amd64 BUILD_ARCH=amd64
 
@@ -116,6 +116,6 @@ make export-all-artifacts
 ## ドキュメント
 
 - [doc/bootstrap-requirements.md](doc/bootstrap-requirements.md) — Go 1.0〜1.28 の必須コンパイラ一覧・ローリングポリシー調査
-- [doc/architecture-decision.md](doc/architecture-decision.md) — Mac Studio / Linux 環境における構成選定（ADR）
+- [doc/architecture-decision.md](doc/architecture-decision.md) — Apple Silicon macOS / Linux 環境における構成選定（ADR）
 - [doc/pipeline-design.md](doc/pipeline-design.md) — BuildKit DAG 分岐・`runtime` イメージ・`versions.env`・`Makefile` のパイプライン管理設計
 - [doc/upgrade-guide.md](doc/upgrade-guide.md) — 新しい Go バージョン追加時のアップデート手順（自動更新・ブートストラップ段追加・ベースイメージ更新）

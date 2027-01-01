@@ -87,7 +87,7 @@ flowchart LR
 1. **マルチプラットフォーム引数化とステージ記述の統一（単一 `Dockerfile`）**
    - `BUILD_ARCH`（`amd64` / `arm64`）、`BUILD_BASE_IMAGE`、`HOST_GOOS`（`darwin` / `linux`）、`HOST_GOARCH` を `ARG` として受け取る。
    - `linux/amd64` ホストでは Stage 1〜7 すべてを `linux/amd64` ネイティブで実行（エミュレーションゼロ）。
-   - `arm64` ホスト（Mac Studio / Linux `arm64`）では Stage 1〜2 のみ `linux/amd64`、Stage 3 以降は `linux/arm64` ネイティブで実行。
+   - `arm64` ホスト（Apple Silicon / Linux `arm64`）では Stage 1〜2 のみ `linux/amd64`、Stage 3 以降は `linux/arm64` ネイティブで実行。
    - **Stage 2〜7 はすべて `./make.bash` ベースの同一パターンで記述を統一** しており、クロス境界である Stage 2（`stage2-bootstrap`）と Stage 6（`pack-host-bootstrap`）も対称な後段ステージでターゲット向け `bin/` 昇格と `pkg/bootstrap`・`pkg/obj` の削除を行う。
 2. **Stage 2 の Rosetta 2 / QEMU 安定化**
    - `arm64` ホスト上で `linux/amd64` トランスレーション／エミュレーション実行する Go 1.17 では、非同期プリエンプション（`SIGURG`）に起因する間欠的な SIGSEGV が発生し得るため、`stage2-go117` の `ENV` に **`GODEBUG=asyncpreemptoff=1`** を設定している。
@@ -157,7 +157,7 @@ flowchart LR
 
 ## 7. 実機検証結果（2027-01-01）
 
-- **環境**: Mac Studio (`Darwin 25.6.0 arm64`) / Colima (Docker Engine 29.2.1 `linux/arm64`, Rosetta 2 for Linux 有効, `docker buildx v0.39.1` / BuildKit `v0.27.1`)
+- **環境**: Apple Silicon Mac (`Darwin 25.6.0 arm64`) / Colima (Docker Engine 29.2.1 `linux/arm64`, Rosetta 2 for Linux 有効, `docker buildx v0.39.1` / BuildKit `v0.27.1`)
 - **`make docker-image`**（BuildKit フルビルド Stage 1〜7 + `runtime`, 全段 `RUN --network=none`）: PASS（初回合計 **8 分 41 秒**）
   - 各ステージ実測: `stage1` 48.3s / `stage2` 185.1s / `stage2-bootstrap` 1.5s / `stage3` 38.2s / `stage4` 43.0s / `stage5` 49.3s / `stage6` 70.0s / `stage7` 39.4s / `runtime` 1.1s
   - 成果物イメージ `go-bootstrap:1.28rc1`: 展開合計 **419 MB**（`debian:bookworm-slim` 108 MB + `/usr/local/go` 311 MB、圧縮 CONTENT SIZE **100 MB**、`/root/.cache` 等ビルドキャッシュゼロ）。`go version` および `go run` 正常動作を確認。

@@ -12,7 +12,7 @@
 
 本リポジトリの目的は、**最新の Go（現在は Go 1.28）を C コンパイラからゼロから段階的にビルド（ブートストラップ）し、その過程と成果物を再現的に検証できるようにすること**である。
 
-主対象は **Mac Studio（Apple Silicon / `darwin/arm64`）** としつつ、**Linux（`linux/amd64`, `linux/arm64`）** でも同一の設計で動作することを目指す（Windows は対象外とし、Unix 系に絞ることで構造をシンプルに保つ）。
+主対象は **Apple Silicon（`darwin/arm64`）** としつつ、**Linux（`linux/amd64`, `linux/arm64`）** でも同一の設計で動作することを目指す（Windows は対象外とし、Unix 系に絞ることで構造をシンプルに保つ）。
 
 - **主検証ホスト環境（2026-12-30 確認時点）**:
   - OS / Arch: macOS (`Darwin 25.6.0`, `arm64`)
@@ -75,7 +75,7 @@ Go 1.16 以降は `darwin/arm64` 対応だが、最新の macOS（macOS 15 以�
 ### 4.1 採用理由
 1. **古いツールチェーンの環境汚染・互換性問題を完全に遮断できる**
    - C コンパイラ互換性問題（Go 1.4）および macOS `LC_UUID` / リンカ非互換問題（Go 1.17〜1.23）を、ダイジェスト固定の Linux コンテナ内に封じ込められる。
-2. **Mac Studio（`arm64`）でも Linux（`amd64` / `arm64`）でも同じ構造で高速に動く**
+2. **Apple Silicon（`arm64`）でも Linux（`amd64` / `arm64`）でも同じ構造で高速に動く**
    - `arm64` ホストでは Stage 1〜2 のみ Rosetta 2 / QEMU（`GODEBUG=asyncpreemptoff=1` で安定化）、Stage 3 以降はすべてネイティブ実行。
    - `linux/amd64` ホストでは Stage 1〜7 すべてネイティブ実行（エミュレーションゼロ）。
    - macOS と Linux の差分は `Dockerfile` 全体で `pack-host-bootstrap` の数行の分岐のみであるため、`Dockerfile.linux` 等へ分離せず 1 ファイルに統一した。
