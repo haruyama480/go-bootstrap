@@ -85,17 +85,6 @@ docker run --rm -v "$PWD":/app -w /app go-bootstrap:1.28rc1 go test -race ./...
 make clean-images
 ```
 
-### イメージ・ディスクサイズ目安（`linux/arm64` 実測）
-
-| 対象 | サイズ | 備考 |
-|---|---|---|
-| 実行イメージ (`make docker-image` / `go-bootstrap:1.28rc1`) | **約 697 MB** *(展開)* / **196 MB** *(圧縮)* | `docker images` の DISK USAGE は 893 MB |
-| ベースイメージ合計 (`gcc:8.5` + `debian:bookworm-slim`) | **約 1.75 GB** | `gcc:8.5` 1.61 GB + `debian:bookworm-slim` 136 MB |
-| BuildKit キャッシュ合計 (Stage 1〜7 + `runtime`) | **約 8.5 GB** | `docker buildx du` 実測（`docker buildx prune` で回収可） |
-| ソースキャッシュ (`cache/src/` 全 7 アーカイブ) | **約 189 MB** | `make fetch` 実行後 |
-| ブートストラップ出力 (`make bootstrap`) | **65.6 MB** | `go-darwin-arm64-bootstrap.tar.gz` |
-| Docker Stage 7 出力 (`make build-docker`) | **69 MB** | `stage7-target.tar.gz` |
-
 ### 途中ステージの `tar.gz`・ログ取得や別アーキテクチャの Docker ビルド
 
 BuildKit の DAG 遅延評価により、通常ビルドでは不要なアーカイブ化ステージは実行されず、必要なときだけキャッシュ済みステージから取り出せます。
@@ -115,12 +104,38 @@ make build-docker HOST_GOOS=linux HOST_GOARCH=amd64 BUILD_ARCH=amd64
 make export-all-artifacts
 ```
 
-## 検証結果の確認
+## ビルド結果
+
+### 検証結果の確認
 
 `make verify` は以下 2 つの再現性チェックを実行し、結果を `out/verify-report.txt` に出力します。
 
 1. **ローカルダブルブートストラップ一致検証**: Pass 1（`Go 1.26 → Target`）と Pass 2（`Target → Target`）で生成された `bin/go`, `bin/gofmt`, `pkg/tool/${HOST_GOOS}_${HOST_GOARCH}/*` の SHA256 がビット単位で完全一致することを確認。
 2. **Go 公式配布バイナリ SHA256 完全一致検証（`make.bash -distpack`）**: Pass 2 のツールチェーンで `linux-${HOST_GOARCH}.tar.gz` を再パッケージし、`go.dev/dl/` で配布されている公式 SHA256 と 1 ビットも違わず一致することをオフラインで検証（`darwin-*.tar.gz` は公式側に Google の Apple Developer ID コード署名が付与されているため、アーカイブ丸ごとの SHA256 照合には署名なしの `linux-${HOST_GOARCH}.tar.gz` を使用）。
+
+### ローカルに残るイメージとサイズ（`linux/arm64` 実測）
+
+`make bootstrap` / `make build-docker` / `make export-*` は BuildKit の `--output type=local` で直接ホストへ書き出すため、**Stage 1〜7 の中間イメージは `docker images` に残りません**。
+
+**ローカル Docker イメージ（`docker images`）**
+
+| イメージ | 作成されるコマンド | サイズ (`DISK USAGE` / 圧縮) | 削除方法 |
+|---|---|---|---|
+| `go-bootstrap:<TARGET_VERSION>`（例: `go-bootstrap:1.28rc1`） | `make docker-image` | **893 MB** *(圧縮 196 MB)* | `make clean-images` |
+| `gcc@sha256:...` (`gcc:8.5`, `linux/amd64`) | `make pull-base` *(任意)* | **1.61 GB** *(圧縮 409 MB)* | `docker rmi` |
+| `debian@sha256:...` (`debian:bookworm-slim`) | `make pull-base` *(任意)* | **136 MB** *(圧縮 28.2 MB)* | `docker rmi` |
+
+- `make docker-image` のみ実行した場合: **1 イメージ / 893 MB**
+- `make pull-base` も実行した場合: **3 イメージ合計 約 2.64 GB**
+- `DISK USAGE` は `docker images` 上の表示値（展開済みイメージ＋圧縮コンテンツ）です。
+
+**BuildKit キャッシュ・ローカル出力**
+
+| 場所 | 内容 | サイズ目安 | 削除方法 |
+|---|---|---|---|
+| BuildKit キャッシュ (`docker buildx du`) | Stage 1〜7・`runtime` のビルドキャッシュ | **約 8.5 GB** | `docker buildx prune` |
+| `out/` | ブートストラップ・ローカルビルド (Pass 1/2)・検証出力 (`make all` 実行時) | **約 920 MB** | `make clean` |
+| `cache/src/` | 取得済み Go ソースアーカイブ（全 7 ファイル） | **約 189 MB** | `make distclean` |
 
 ## ドキュメント
 
