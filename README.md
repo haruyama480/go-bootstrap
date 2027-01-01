@@ -13,7 +13,7 @@
 
 ## ブートストラップチェーン（全 7 段階＋検証）
 
-| Stage | ビルド環境（すべて `--network=none`） | 入力 | 出力 |
+| Stage | ビルド環境 | 入力 | 出力 |
 |---|---|---|---|
 | Stage 1 | `linux/amd64` (`gcc:8.5` 固定) | C コンパイラ | Go 1.4 (`go1.4-bootstrap-20171003`) |
 | Stage 2 | `linux/amd64` (`gcc:8.5` 固定) + `stage2-bootstrap` | Go 1.4 | Go 1.17.x (`linux/${BUILD_ARCH}` ブートストラップ) |
@@ -32,6 +32,7 @@
 
 - **信頼するもの**: ダイジェスト固定したベースイメージ（`gcc:8.5`, `debian:bookworm-slim`）と、SHA256 固定した Go 公式ソースアーカイブ（`go.dev/dl/`）。
 - **信頼しないもの**: Go 公式配布のコンパイラバイナリ（ブートストラップ入力には一切使わず、`make verify` で最終出力の SHA256 照合先としてのみ比較します）。
+- **再現対象の範囲**: Stage 1〜7 および `verify`（`runtime` は実用コンテナ用途のため再現対象外）。
 
 ## 前提環境
 
@@ -74,7 +75,6 @@ make all
 ### コンテナ内の Go を使う
 
 `make docker-image` で、ビルドした Go を使うための実行イメージ（`runtime` ステージ）をビルドできます。
-Go ツールチェーン本体（Stage 1〜7 および `verify`）は `--network=none` で完全オフライン・再現性検証対象としてビルドされ、`runtime` ステージはその成果物を実用コンテナに載せる用途のため、`apt-get` による OS パッケージ導入部分のみネットワークを使用し再現対象外としています。
 
 ```bash
 # 実行イメージ（go-bootstrap-from-c:<TARGET_VERSION>）をビルド
