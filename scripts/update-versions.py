@@ -78,7 +78,7 @@ def required_bootstrap_minor(target_minor: int) -> int:
 
 
 def fetch_releases() -> list[dict]:
-    req = urllib.request.Request(DL_JSON_URL, headers={"User-Agent": "go-bootstrap/update-versions"})
+    req = urllib.request.Request(DL_JSON_URL, headers={"User-Agent": "go-bootstrap-from-c/update-versions"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.load(resp)
 

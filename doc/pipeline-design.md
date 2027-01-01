@@ -26,7 +26,7 @@
 ## 2. ディレクトリ構成
 
 ```text
-go-bootstrap/
+go-bootstrap-from-c/
 ├── versions.env              # ビルド時参照用の lockfile（make update-versions で自動生成）
 ├── Dockerfile                # BuildKit 必須マルチステージ (Stage 1..7 + runtime + Export Targets)
 ├── Makefile                  # ホスト OS/Arch 自動判定＋操作インターフェース
@@ -127,7 +127,7 @@ flowchart LR
 | `make bootstrap` | Stage 1〜6 を BuildKit（`--network=none`）でビルドし `out/bootstrap/` へ出力（`NO_CACHE=1` でゼロ再ビルド） | 遮断 |
 | `make build` | ローカル `${HOST_GOOS}/${HOST_GOARCH}` で Stage 7（Pass 1）をビルド | なし |
 | `make build-docker` | Docker 内で Stage 7（`linux/${BUILD_ARCH}`）まで完結ビルドし `out/docker-target/` へ出力 | 遮断 |
-| `make docker-image` | 実行イメージ（`$(IMAGE_NAME):$(IMAGE_TAG)`、デフォルト `go-bootstrap:<TARGET_VERSION>`）を BuildKit でビルド＆ロード | Stage 1〜7 は遮断 / `runtime` の `apt-get` のみあり |
+| `make docker-image` | 実行イメージ（`$(IMAGE_NAME):$(IMAGE_TAG)`、デフォルト `go-bootstrap-from-c:<TARGET_VERSION>`）を BuildKit でビルド＆ロード | Stage 1〜7 は遮断 / `runtime` の `apt-get` のみあり |
 | `make verify` | ローカルダブルブートストラップ検証（Check 1）＋ 公式 `distpack` SHA256 完全一致検証（Check 2） | なし |
 | `make all` | `fetch` → `bootstrap` → `build` → `verify` を一気通貫実行 | - |
 | `make export-stage STAGE=stage3` | 指定ステージの `tar.gz` とビルドログを `out/artifacts/` へ出力 | 遮断 |

@@ -1,4 +1,4 @@
-# go-bootstrap
+# go-bootstrap-from-c
 
 最新の Go（現在は Go 1.28）を **C コンパイラからゼロから段階的にビルド（ブートストラップ）** し、再現的に検証するためのリポジトリです。**macOS (`darwin/arm64`, `darwin/amd64`)** および **Linux (`linux/amd64`, `linux/arm64`)** に対応しています。
 
@@ -78,16 +78,16 @@ make all
 Go ツールチェーン本体（Stage 1〜7）は `--network=none` で完全オフライン・再現性検証対象としてビルドされ、`runtime` ステージはその成果物を実用コンテナに載せる用途のため、`apt-get` による OS パッケージ導入部分のみネットワークを使用し再現対象外としています。
 
 ```bash
-# 実行イメージ（go-bootstrap:<TARGET_VERSION>）をビルド
+# 実行イメージ（go-bootstrap-from-c:<TARGET_VERSION>）をビルド
 make docker-image
 
 # コンテナ内の Go を実行
-docker run --rm go-bootstrap:1.28rc1 go version
+docker run --rm go-bootstrap-from-c:1.28rc1 go version
 
 # カレントディレクトリの Go プロジェクトをビルド・テスト
-docker run --rm -v "$PWD":/app -w /app go-bootstrap:1.28rc1 go test -race ./...
+docker run --rm -v "$PWD":/app -w /app go-bootstrap-from-c:1.28rc1 go test -race ./...
 
-# ビルドした go-bootstrap:* Docker イメージを削除（他プロジェクトやベースイメージは削除しません）
+# ビルドした go-bootstrap-from-c:* Docker イメージを削除（他プロジェクトやベースイメージは削除しません）
 make clean-images
 ```
 
@@ -127,7 +127,7 @@ make export-all-artifacts
 
 | イメージ | 作成されるコマンド | サイズ (`DISK USAGE` / 圧縮) | 削除方法 |
 |---|---|---|---|
-| `go-bootstrap:<TARGET_VERSION>`（例: `go-bootstrap:1.28rc1`） | `make docker-image` | **893 MB** *(圧縮 196 MB)* | `make clean-images` |
+| `go-bootstrap-from-c:<TARGET_VERSION>`（例: `go-bootstrap-from-c:1.28rc1`） | `make docker-image` | **893 MB** *(圧縮 196 MB)* | `make clean-images` |
 | `gcc@sha256:...` (`gcc:8.5`, `linux/amd64`) | `make pull-base` *(任意)* | **1.61 GB** *(圧縮 409 MB)* | `docker rmi` |
 | `debian@sha256:...` (`debian:bookworm-slim`) | `make pull-base` *(任意)* | **136 MB** *(圧縮 28.2 MB)* | `docker rmi` |
 

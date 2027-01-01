@@ -44,7 +44,7 @@ endif
 NO_CACHE ?= 0
 STAGE ?= stage1
 TARGET ?= latest
-IMAGE_NAME ?= go-bootstrap
+IMAGE_NAME ?= go-bootstrap-from-c
 IMAGE_TAG ?= $(TARGET_VERSION)
 
 DOCKER_BUILD_ARGS := \
@@ -172,7 +172,7 @@ clean:
 
 clean-images:
 	@set -euo pipefail; \
-	REFS="$$(docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$(IMAGE_NAME):*" --filter "reference=go-bootstrap-tmp:*" | grep -v ':<none>$$' | sort -u || true)"; \
+	REFS="$$(docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$(IMAGE_NAME):*" | grep -v ':<none>$$' | sort -u || true)"; \
 	if [ -z "$$REFS" ]; then \
 		echo "[INFO] No $(IMAGE_NAME) Docker images to remove."; \
 	else \
