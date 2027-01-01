@@ -1,7 +1,7 @@
 # ビルド構成の設計判断
 
-- **ステータス**: 採用・実装済み（案 A をベースに Linux `amd64` / `arm64` にも対応）
-- **更新日**: 2026-12-30
+- **ステータス**: 採用・実装済み（案 A をベースに Linux `amd64` / `arm64`・BuildKit 前提・軽量 `runtime` イメージにも対応）
+- **更新日**: 2027-01-01
 - **前提資料**:
   - [Go バージョン別ブートストラップ要件調査](./bootstrap-requirements.md)
   - [ビルドパイプライン管理設計](./pipeline-design.md)
@@ -92,12 +92,13 @@ flowchart TD
     end
 
     subgraph S1["Docker: linux/BUILD_ARCH (debian:bookworm-slim 固定・ネイティブ実行)"]
-        C --> D["Stage 3: Go 1.20.14"]
-        D --> E["Stage 4: Go 1.22.12"]
-        E --> F["Stage 5: Go 1.24.13"]
+        C --> D["Stage 3: Go 1.20.x"]
+        D --> E["Stage 4: Go 1.22.x"]
+        E --> F["Stage 5: Go 1.24.x"]
         F --> G["Stage 6: Go 1.26.x<br/>(GOOS=HOST_GOOS GOARCH=HOST_GOARCH)"]
         G --> H["pack-host-bootstrap<br/>(go-HOST_GOOS-HOST_GOARCH-bootstrap.tar.gz)"]
-        G -.->|"make build-docker"| K["Stage 7 (Docker): Target Go<br/>(linux/BUILD_ARCH)"]
+        G -.->|"make build-docker / docker-image"| K["Stage 7 (Docker): Target Go<br/>(linux/BUILD_ARCH)"]
+        K -.->|"make docker-image"| R["runtime: 軽量実行イメージ<br/>(/usr/local/go のみ・キャッシュなし)"]
     end
 
     subgraph S2["ローカルホスト: HOST_GOOS/HOST_GOARCH"]

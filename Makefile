@@ -42,6 +42,8 @@ endif
 NO_CACHE ?= 0
 STAGE ?= stage1
 TARGET ?= latest
+IMAGE_NAME ?= go-bootstrap
+IMAGE_TAG ?= $(TARGET_VERSION)
 
 DOCKER_BUILD_ARGS := \
 	--build-arg GCC_AMD64_BASE_IMAGE=$(GCC_AMD64_BASE_IMAGE) \
@@ -70,41 +72,27 @@ else
 DOCKER_CACHE_FLAG :=
 endif
 
-# Helper: run docker buildx (preferred) or fallback to legacy docker build + docker cp
-define docker_export
-	@set -euo pipefail; \
-	mkdir -p "$(2)"; \
-	if docker buildx version >/dev/null 2>&1; then \
-		docker buildx build \
-			--network=none \
-			$(DOCKER_CACHE_FLAG) \
-			$(DOCKER_BUILD_ARGS) \
-			--target "$(1)" \
-			--output "type=local,dest=$(2)" \
-			. ; \
-	else \
-		echo "[INFO] docker buildx not found; using legacy docker build + docker cp"; \
-		if [ "$(1)" != "export-bootstrap" ]; then \
-			echo "[WARN] Legacy docker build does not share stage cache across targets or skip earlier targets."; \
-			echo "[WARN] Install docker-buildx (BuildKit) for fast side-target exports."; \
-		fi; \
-		TAG="go-bootstrap-tmp:$(1)-$(BUILD_ARCH)"; \
-		docker build \
-			--network=none \
-			$(DOCKER_CACHE_FLAG) \
-			$(DOCKER_BUILD_ARGS) \
-			--target "$(1)" \
-			-t "$$TAG" \
-			. ; \
-		CID="$$(docker create "$$TAG" /nonexistent)"; \
-		trap 'docker rm -f "$$CID" >/dev/null 2>&1 || true' EXIT; \
-		docker cp "$$CID":/. "$(2)/"; \
-		rm -rf "$(2)/dev" "$(2)/etc" "$(2)/proc" "$(2)/sys"; \
-		docker rm -f "$$CID" >/dev/null 2>&1; \
+define require_buildx
+	@if ! docker buildx version >/dev/null 2>&1; then \
+		echo "[ERROR] docker buildx (BuildKit) is required." >&2; \
+		echo "        macOS: brew install docker-buildx && ln -sfn /opt/homebrew/opt/docker-buildx/bin/docker-buildx ~/.docker/cli-plugins/docker-buildx" >&2; \
+		exit 1; \
 	fi
 endef
 
-.PHONY: help update-versions check-versions fetch pull-base bootstrap build build-docker verify all export-stage export-all-artifacts clean distclean
+define docker_export
+	$(require_buildx)
+	@mkdir -p "$(2)"
+	@docker buildx build \
+		--network=none \
+		$(DOCKER_CACHE_FLAG) \
+		$(DOCKER_BUILD_ARGS) \
+		--target "$(1)" \
+		--output "type=local,dest=$(2)" \
+		.
+endef
+
+.PHONY: help update-versions check-versions fetch pull-base bootstrap build build-docker docker-image verify all export-stage export-all-artifacts clean clean-images distclean
 
 help:
 	@echo "Current target: Go $(TARGET_VERSION) (host=$(HOST_GOOS)/$(HOST_GOARCH), docker=linux/$(BUILD_ARCH))"
@@ -120,12 +108,14 @@ help:
 	@echo "                             (pass NO_CACHE=1 for a full from-scratch rebuild)"
 	@echo "  make build                 Build Go $(TARGET_VERSION) locally on $(HOST_GOOS)/$(HOST_GOARCH) (Pass 1)"
 	@echo "  make build-docker          Build Go $(TARGET_VERSION) in Docker (Stage 7, linux/$(BUILD_ARCH)) -> out/docker-target/"
+	@echo "  make docker-image          Build slim runnable Go image ($(IMAGE_NAME):$(IMAGE_TAG))"
 	@echo "  make verify                Double-bootstrap Go $(TARGET_VERSION) + verify official distpack SHA256"
 	@echo "  make all                   Run fetch -> bootstrap -> build -> verify"
 	@echo "  make export-stage STAGE=stage3"
 	@echo "                             Export a specific stage's tar.gz + log to out/artifacts/"
 	@echo "  make export-all-artifacts  Export all Stage 1..7 tar.gz + logs to out/artifacts/"
 	@echo "  make clean                 Remove out/ (keep cache/src/)"
+	@echo "  make clean-images          Remove $(IMAGE_NAME):* Docker images built by this repo"
 	@echo "  make distclean             Remove out/ and cache/"
 
 update-versions:
@@ -150,6 +140,17 @@ build:
 build-docker:
 	$(call docker_export,export-stage7,out/docker-target)
 
+docker-image:
+	$(require_buildx)
+	@docker buildx build \
+		--load \
+		--network=none \
+		$(DOCKER_CACHE_FLAG) \
+		$(DOCKER_BUILD_ARGS) \
+		--target runtime \
+		-t "$(IMAGE_NAME):$(IMAGE_TAG)" \
+		.
+
 verify:
 	@HOST_GOOS="$(HOST_GOOS)" HOST_GOARCH="$(HOST_GOARCH)" ./scripts/verify-local.sh verify
 
@@ -163,6 +164,15 @@ export-all-artifacts:
 
 clean:
 	@rm -rf out
+
+clean-images:
+	@set -euo pipefail; \
+	REFS="$$(docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$(IMAGE_NAME):*" --filter "reference=go-bootstrap-tmp:*" | grep -v ':<none>$$' | sort -u || true)"; \
+	if [ -z "$$REFS" ]; then \
+		echo "[INFO] No $(IMAGE_NAME) Docker images to remove."; \
+	else \
+		echo "$$REFS" | xargs docker rmi; \
+	fi
 
 distclean:
 	@rm -rf out cache
