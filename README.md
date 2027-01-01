@@ -29,6 +29,11 @@
 - Docker ビルド（Stage 1〜7）は **Docker BuildKit (`docker buildx`)** 前提で、全 `RUN` に `--network=none`（かつ `apt-get` ゼロ）を強制します。
 - ローカル検証（Stage 7）は `PATH` からホストの既存 `go` を除外し、`GOTOOLCHAIN=local`・`GOPROXY=off`・`CGO_ENABLED=0` を強制して汚染を防ぎます。
 
+### 信頼境界（Trust Anchor）
+
+- **信頼するもの**: ダイジェスト固定したベースイメージ（`gcc:8.5`, `debian:bookworm-slim`）と、SHA256 固定した Go 公式ソースアーカイブ（`go.dev/dl/`）。
+- **信頼しないもの**: Go 公式配布のコンパイラバイナリ（ブートストラップ入力には一切使わず、`make verify` で最終出力の SHA256 照合先としてのみ比較します）。
+
 ## 前提環境
 
 - macOS (`arm64` / `amd64`) または Linux (`amd64` / `arm64`)
@@ -70,6 +75,7 @@ make all
 ### コンテナ内の Go を使う
 
 `make docker-image` で、ビルドした Go を使うための実行イメージ（`runtime` ステージ）をビルドできます。
+Go ツールチェーン本体（Stage 1〜7）は `--network=none` で完全オフライン・再現性検証対象としてビルドされ、`runtime` ステージはその成果物を実用コンテナに載せる用途のため、`apt-get` による OS パッケージ導入部分のみネットワークを使用し再現対象外としています。
 
 ```bash
 # 実行イメージ（go-bootstrap:<TARGET_VERSION>）をビルド
